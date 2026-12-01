@@ -216,7 +216,7 @@ function carve(x, y, z, r, push = 14) {
   if (fxLog) return quietly(() => carve(x, y, z, r, push));
   let removed = 0;
   if (!byEnemy) strikeEnemy(x, y, z, r);
-  if (pvp && !remoteCarve && pvp.carves.length < CARVE_SYNC) pvp.carves.push([+x.toFixed(2), +y.toFixed(2), +z.toFixed(2), +r.toFixed(2), push | 0]);
+  if (net() && !remoteCarve && net().carves.length < CARVE_SYNC) net().carves.push([+x.toFixed(2), +y.toFixed(2), +z.toFixed(2), +r.toFixed(2), push | 0]);
   disturb(x, y, z, r);
   for (const b of buildings) {
     if (x + r <= b.x || x - r >= b.x + b.nx * V || z + r <= b.z || z - r >= b.z + b.nz * V || y - r >= b.ny * V) continue;
@@ -393,7 +393,7 @@ function aimEntity(look) {
     if (t < 0 || t > RANGE || best && t > best.t) return;
     if (Math.hypot(d[0] - look[0] * t, d[1] - look[1] * t, d[2] - look[2] * t) < radius) best = { type, o: obj, t, up };
   };
-  if (!E.dead) test('rival', E, 1.6, 2.4);
+  if (!E.dead && !E.huge) test('rival', E, 1.6, 2.4);
   for (const c of cars) if (!c.held) test('car', c, 1, 2.2);
   for (const p of civs) if (!p.held && !p.dead) test('civ', p, 1, 1.4);
   return best;
@@ -857,6 +857,13 @@ function fallerPoint(f, q) {          // where a block of a tipping tower is now
 const TOPPLE_DAMAGE = 260;
 // one heavy hit per falling tower, if any part of it is on top of the rival
 function crush(f, reach) {
+  if (gameType === 'kaiju') {                              // a tower can flatten several at once
+    if (f.crushed) return;
+    for (const m of raid.mobs) if (!m.dead && f.parts.some(q => { const p = fallerPoint(f, q); return Math.abs(p[1] - m.y - 1.5) < reach + 1 && Math.hypot(p[0] - m.x, p[2] - m.z) < reach + m.r; })) {
+      f.crushed = true; hurtBeast(m, TOPPLE_DAMAGE * 2); say('CRUSHED!', 1.4); cam.shake = 1.8; sfx(1, 200, 1.2);
+    }
+    return;
+  }
   if (f.crushed || E.dead || truce.t > 0) return;
   const under = f.parts.some(q => { const p = fallerPoint(f, q); return Math.abs(p[1] - E.y - 1.5) < reach + 1 && Math.hypot(p[0] - E.x, p[2] - E.z) < reach + pad(foe); });
   if (!under) return;
@@ -1293,6 +1300,7 @@ function civStrike(pct, knock) {
   const equal = foe === 'civ';
   E.inv = .1; E.hurtT = .18;
   if (pvp) netSend(equal ? { t: 'hit', u: P.drive ? 1 : undefined, pct, k: knock, x: P.x, z: P.z } : { t: 'hit', hp: 1, x: P.x, z: P.z });
+  else if (gameType === 'kaiju') hurtBeast(raid.focus, 1);
   else {
     E.awake = true; E.hp -= equal ? pct / 100 * E.max : 1;
     if (equal && knock) { const d = Math.hypot(E.x - P.x, E.z - P.z) || 1; E.vx = (E.x - P.x) / d * knock; E.vz = (E.z - P.z) / d * knock; E.vy = 8; E.stun = .3; }
@@ -1380,6 +1388,9 @@ function civMove(dt) {
     if (!E.dead && c.rest <= 0 && truce.t <= 0 && Math.abs(E.y - P.y) < 2.5 && Math.abs(dx * fx + dz * fz) < 2.4 + ROSTER[foe].size && Math.abs(dx * fz - dz * fx) < 1.1 + ROSTER[foe].size) {
       c.rest = 1.2;
       if (foe === 'civ') { E.inv = 0; civStrike(CAR_HIT, 34); say('RUN OVER!', 1); sfx(1, 300, .5); }
+      else if (gameType === 'kaiju' && raid.focus && raid.focus.h < 5) {         // the small ones go under the wheels
+        E.inv = 0; damageEnemy(60); if (!E.dead) Object.assign(E, { vx: fx * 30, vy: 12, vz: fz * 30, stun: .6 }); say('RUN OVER!', 1);
+      }
       else {                                                  // they are too solid for his car
         endDrive(true); say('YOU CRASHED', 1.6);
         P.vx = -fx * 14; P.vz = -fz * 14; P.vy = 12; P.grounded = false; P.hurtT = .4;
@@ -1509,13 +1520,13 @@ function struckClone(c, mine) {
   return shots.some(w => Array.isArray(w.p) && Math.hypot(w.p[0] - c.x, w.p[1] - c.y - 1.2, w.p[2] - c.z) < 2.5);
 }
 function stepClones(list, mine, dt) {
-  const t = mine ? E : P;
+  const t = mine ? E.dead && gameType !== 'duel' ? P : E : P;
   for (let i = list.length - 1; i >= 0; i--) {
     const c = list[i];
     c.t -= dt; c.cd -= dt; c.safe -= dt; c.swing -= dt;
     if (c.safe <= 0 && truce.t <= 0 && struckClone(c, mine)) { c.hp--; c.safe = .45; dust(c.x, c.y + 1, c.z, 6, 6); }
     if (c.hp <= 0 || c.t <= 0) { dust(c.x, c.y + 1, c.z, 30, 10); sfx(.4, 500, .25); list.splice(i, 1); continue; }
-    const dx = t.x - c.x + (i ? -1 : 1) * .8, dz = t.z - c.z, d = Math.hypot(dx, dz) || 1, go = d > 2 && !(mine && E.dead);
+    const dx = t.x - c.x + (i ? -1 : 1) * .8, dz = t.z - c.z, d = Math.hypot(dx, dz) || 1, go = d > 2 && !(mine && t === E && E.dead);
     c.yaw = Math.atan2(t.x - c.x, t.z - c.z);
     c.vx = go ? dx / d * 17 : 0; c.vz = go ? dz / d * 17 : 0; c.vy -= 40 * dt;
     let blocked = false;
@@ -1889,7 +1900,7 @@ function grab(look) {
   let car = nearest(cars, 9), civ = nearest(civs, 7.5);
   // whichever is closer to hand
   if (car && civ) { if (Math.hypot(civ.x - P.x, civ.z - P.z) < Math.hypot(car.x - P.x, car.z - P.z)) car = null; else civ = null; }
-  if (truce.t <= 0 && enemyNear(8) && facingEnemy(cam.yaw, 1.1)) {
+  if (truce.t <= 0 && !E.huge && enemyNear(8) && facingEnemy(cam.yaw, 1.1)) {
     P.held = { type: 'rival', t: 0 }; E.awake = true; E.inv = 0; damageEnemy(10); say('GOT ' + ROSTER[foe].name, .9);
   } else if (car) { car.held = true; car.wreck = 0; car.flung = false; P.held = { type: 'car', o: car, t: 0 }; }
   else if (civ) { civ.held = true; civ.down = 0; civ.flung = false; P.held = { type: 'civ', o: civ, t: 0 }; }
@@ -2604,7 +2615,7 @@ const COOLDOWNS = {
   slash:  { KeyF: 3, KeyG: 2, KeyT: 4 },
   shoot:  {},
 };
-const cooldownsOn = () => pvp ? !!pvp.cooldowns : !!settings.cooldowns;
+const cooldownsOn = () => net() ? !!net().cooldowns : !!settings.cooldowns;
 // anything a move can set going; if one of these changed, the move started
 const busyWith = () => [P.clones.length, P.cm, P.cross, P.spin, P.meteor, P.storm, P.orbit, P.held, P.kick, P.guill, P.chain, P.reel, P.lash, P.pad, P.trap, P.beam, waves.length];
 function actions() {
@@ -2722,7 +2733,7 @@ function stepPlayer(dt) {
   if (P.death) {                                             // down: no controls, the world carries on
     P.vx = P.vz = 0; P.vy = Math.max(P.vy - 38 * dt, -60); pressed.clear(); released.clear();
     if (moveAxis('y', P.vy * dt)) P.vy = 0;
-    stepFallers(dt); stepEnemy(dt); return;
+    return;
   }
   if (pvp?.pin) {
     const p = pvp.pin;
@@ -2937,12 +2948,456 @@ function step(dt) {
   stepTruce(dt);
   for (const o of [P, E]) if (o.death) o.death.t += dt;
   P.px = P.x; P.py = P.y; P.pz = P.z;   // for render interpolation
-  fxLog = pvp ? pvp.fx : null;                              // note my particles for the opponent
+  fxLog = net() ? net().fx : null;                          // note my particles for the other player
+  if (gameType === 'kaiju') beastFocus();
   stepPlayer(dt);
   stepThrown(dt);
   fxLog = null;
   stepFallers(dt);
   stepEnemy(dt);
+}
+
+// ───────── Free Roam and Kaiju Attack: no rival. In Kaiju, waves of monsters and then the big one ─────────
+// Every attack in the game is aimed at E, so each step E stands in for whichever monster you are fighting.
+let gameType = 'duel', coop = null;
+const net = () => pvp || coop;
+const BEASTS = {            // h tall, r wide, hit = % of a health bar before toughness, wind = warning before it strikes
+  crawler: { name: 'CRAWLER', h: 2.2, r: 1, hp: 45, speed: 13, hit: 5, wind: .45 },
+  spitter: { name: 'SPITTER', h: 3.4, r: 1.1, hp: 60, speed: 9, hit: 6, wind: .7 },
+  brute:   { name: 'BRUTE', h: 5.5, r: 2.2, hp: 300, speed: 8, hit: 13, wind: .8 },
+  kaiju:   { name: 'THE KAIJU', h: 34, r: 7.5, hp: 3600, speed: 6, hit: 16, wind: 1.2, huge: true },
+};
+const WAVES = [{ crawler: 6 }, { crawler: 6, spitter: 3 }, { crawler: 6, spitter: 3, brute: 2 }, { kaiju: 1 }];
+const WAVE_GAP = 6, DOWN_TIME = 10, WAVE_HEAL = 40;
+const raid = { mobs: [], globs: [], wave: 0, phase: 'off', t: 0, id: 0, focus: null, lift: 0, down: 0, seen: 0, over: 0, total: 1 };
+function startRaid() {
+  Object.assign(raid, { mobs: [], globs: [], wave: 0, phase: 'wait', t: 5, id: 0, focus: null, down: 0, seen: 0, over: 0, total: 1 });
+}
+const newBeast = (type, id, x, z, hp) => ({ ...BEASTS[type], type, id, x, y: 0, z, px: x, py: 0, pz: z, vx: 0, vy: 0, vz: 0, yaw: 0, hp, max: hp, state: 'walk', move: '', t: 0, cd: rr(1, 2.5),
+  tx: x, ty: 0, tz: z, hits: 0, hops: 0, stun: 0, inv: 0, hurtT: 0, dazed: 0, ccGuard: 0, flung: false, swing: 0, grounded: true, dead: false, fall: 0, phase: rr(0, 6), called: false });
+function spawnBeast(type) {
+  const edge = HALF * BLOCK - 8, spec = BEASTS[type];
+  let x = 0, z = 0;
+  for (let i = 0; i < 40; i++) {                              // out of sight down the street, not inside a building
+    const a = rr(0, 6.2832), far = spec.huge ? rr(70, 90) : rr(35, 70);
+    x = clamp(P.x + Math.sin(a) * far, -edge, edge); z = clamp(P.z + Math.cos(a) * far, -edge, edge);
+    if (spec.huge || !hit(x - spec.r, .1, z - spec.r, x + spec.r, spec.h, z + spec.r)) break;
+  }
+  const m = newBeast(type, ++raid.id, x, z, Math.round(spec.hp * (coop ? 1.6 : 1)));
+  raid.mobs.push(m); dust(x, 0, z, spec.huge ? 90 : 12, spec.huge ? 30 : 8);
+  return m;
+}
+function hurtBeast(m, dmg, mine = true) {
+  if (!m || m.dead || dmg <= 0) return;
+  if (coop && !coop.hosting) netSend({ t: 'mob', id: m.id, d: dmg });     // the host keeps the real count
+  const taken = Math.min(m.hp, dmg);
+  m.hp -= taken; m.hurtT = .18; if (mine) chargeUlt(taken / 25);                 // only my own hits charge my ultimate
+  for (let i = 0; i < 8; i++) debris(m.x + rr(-.5, .5) * m.r, m.y + Math.min(m.h, 4) * .6, m.z + rr(-.5, .5) * m.r, rr(.1, .26), [.45, 1, .5], rr(-12, 12), rr(0, 12), rr(-12, 12), rr(.2, .6));
+  hitStop = Math.max(hitStop, .025); sfx(.5, 1500, .1);
+  if (m.hp <= 0) killBeast(m);
+  if (m === raid.focus) { E.hp = m.hp; E.dead = m.dead; }
+}
+function killBeast(m) {
+  m.hp = 0; m.dead = true; m.fall = 0; m.state = 'walk';
+  dust(m.x, m.y + 1, m.z, m.huge ? 120 : 20, m.huge ? 34 : 10); sfx(m.huge ? 1 : .6, m.huge ? 160 : 420, m.huge ? 1.6 : .35);
+  if (m.huge) { jolt(1.8, .2); say('THE KAIJU FALLS!', 2.5); }
+}
+// a blast anywhere hurts every monster inside it
+function strikeBeasts(x, y, z, r) {
+  for (const m of raid.mobs) if (!m.dead && m.inv <= 0 && Math.hypot(m.x - x, clamp(y, m.y, m.y + m.h) - y, m.z - z) < r + m.r) {
+    m.inv = .12; if (m === raid.focus) E.inv = .12;
+    hurtBeast(m, (r >= 7 ? 30 : r >= 5 ? 18 : 8) * (ROSTER[who].deal || 1) * heatBoost());
+  }
+}
+// choose the monster to stand in as E: one you hold, one your shot is reaching, one under the crosshair, else the closest ahead
+function beastFocus() {
+  const look = lookDir(), o = aimOrigin(look), flat = look[0] * look[0] + look[2] * look[2] || 1;
+  let m = raid.focus && !raid.focus.dead && raid.mobs.includes(raid.focus) ? raid.focus : null, aimY = P.y + 1.6, best = Infinity;
+  const gripped = m && (P.held?.type === 'rival' || P.cm || P.chain?.ent?.type === 'rival');     // never switch mid-move
+  for (const b of gripped ? [m] : raid.mobs) {
+    if (b.dead) continue;
+    const t = ((b.x - o[0]) * look[0] + (b.z - o[2]) * look[2]) / flat, y = o[1] + look[1] * t;
+    const aimed = t > 0 && t < 150 && Math.hypot(o[0] + look[0] * t - b.x, o[2] + look[2] * t - b.z) < b.r + .8 && y > b.y - .5 && y < b.y + b.h + .5;
+    const shot = waves.some(w => w.mine && w.p && Math.hypot(w.p[0] - b.x, w.p[2] - b.z) < b.r + 4 && w.p[1] > b.y - 3 && w.p[1] < b.y + b.h + 3);
+    const d = Math.hypot(b.x - P.x, b.z - P.z) - b.r, turn = Math.atan2(b.x - P.x, b.z - P.z) - cam.yaw;
+    const score = shot ? d - 2000 : aimed ? d - 1000 : d + Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) * 10;
+    if (score < best) { best = score; m = b; aimY = shot || aimed ? y : P.y + 1.6; }
+  }
+  raid.focus = m;
+  if (!m) { E.dead = true; ROSTER.beast.size = .9; return; }
+  const y = clamp(aimY - 1.6, m.y, m.y + Math.max(0, m.h - 3.2));     // hit a giant at whatever height you aim
+  raid.lift = y - m.y;
+  ROSTER.beast.size = m.r; ROSTER.beast.name = m.name; HEAD.beast = m.huge ? 1.7 : m.h * .8;
+  Object.assign(E, { x: m.x, y, z: m.z, px: m.x, py: y, pz: m.z, vx: m.vx, vy: m.vy, vz: m.vz, yaw: m.yaw, hp: m.hp, max: m.max, dead: false, awake: true, state: 'idle', huge: !!m.huge,
+    stun: m.stun, inv: m.inv, hurtT: m.hurtT, dazed: m.dazed, ccGuard: m.ccGuard, flung: m.flung, swing: m.swing, grounded: m.grounded, poise: 0, guard: 0, death: null, cutMark: null });
+}
+// whatever my moves did to E, the monster feels (the giant cannot be shoved about)
+function beastStore() {
+  const m = raid.focus;
+  if (!m || m.dead || E.dead) return;
+  m.inv = E.inv;
+  if (m.huge) { E.vx = E.vy = E.vz = E.stun = 0; return; }
+  Object.assign(m, { x: E.x, y: Math.max(0, E.y - raid.lift), z: E.z, vx: E.vx, vy: E.vy, vz: E.vz, stun: E.stun, dazed: E.dazed, ccGuard: E.ccGuard, flung: E.flung, swing: E.swing || 0 });
+}
+const raiders = () => [{ me: true, x: P.x, y: P.y, z: P.z, down: !!P.death }, ...(coop?.state ? [{ me: false, x: coop.ally.x, y: coop.ally.y, z: coop.ally.z, down: coop.ally.down }] : [])];
+function strikeRaider(t, dmg, fx, fz, knock) {
+  if (t.me) hurtPlayer(dmg, fx, fz, knock);
+  else netSend({ t: 'ouch', d: dmg, x: fx, z: fz, k: knock });
+}
+function beastMove(m, axis, d) {
+  if (!d) return false;
+  const from = m[axis], r = Math.min(m.r, 1.2);
+  m[axis] = from + d;
+  if (m.huge || !hit(m.x - r, m.y + .05, m.z - r, m.x + r, m.y + Math.min(m.h, 4), m.z + r)) return false;
+  m[axis] = from;
+  return true;
+}
+const mouth = m => [m.x + Math.sin(m.yaw) * 10, m.y + m.h * .83, m.z + Math.cos(m.yaw) * 10];
+function beastStrike(m, t, flat) {                           // the moment a wind-up ends
+  m.state = 'act'; m.t = 0; m.hits = 0;
+  const all = raiders().filter(r => !r.down);
+  if (m.move === 'glob') {
+    const from = [m.x, m.y + m.h * .85, m.z], time = clamp(flat / 34, .5, 1.6);
+    raid.globs.push({ p: from, v: [(t.x - from[0]) / time, (t.y + 1 - from[1]) / time + 15 * time, (t.z - from[2]) / time] });
+  } else if (m.move === 'bite') {
+    for (const r of all) if (Math.hypot(r.x - m.x, r.z - m.z) < m.r + 3.5 && r.y - m.y < m.h + 2) strikeRaider(r, m.hit, m.x, m.z, m.type === 'brute' ? 28 : 8);
+    if (m.type === 'brute') wreck(m.x + Math.sin(m.yaw) * 3, 1.5, m.z + Math.cos(m.yaw) * 3, 3.5);
+  } else if (m.move === 'stomp') {
+    for (const r of all) if (Math.hypot(r.x - m.x, r.z - m.z) < 26 && r.y < 6) strikeRaider(r, m.hit + 4, m.x, m.z, 32);
+    for (let a = 0; a < 6.28; a += .7) wreck(m.x + Math.sin(a) * 18, 1.5, m.z + Math.cos(a) * 18, 5, 24);
+  } else if (m.move === 'swipe') {
+    for (const r of all) {
+      const turn = Math.atan2(r.x - m.x, r.z - m.z) - m.yaw;
+      if (Math.hypot(r.x - m.x, r.z - m.z) < 25 && r.y < 28 && Math.cos(turn) > -.1) strikeRaider(r, m.hit, m.x, m.z, 40);
+    }
+    for (let a = -1.4; a <= 1.4; a += .35) wreck(m.x + Math.sin(m.yaw + a) * 18, 11, m.z + Math.cos(m.yaw + a) * 18, 4.5, 28);
+  }
+}
+// what you see and hear as an attack lands, on both computers
+function strikeShow(m) {
+  if (m.move === 'stomp') { dust(m.x, 0, m.z, 130, 34); if (m.y < 1) addCrater(m.x, m.z, 14); jolt(1.5, .1); sfx(1, 150, 1.1); }
+  else if (m.move === 'swipe') { dust(m.x + Math.sin(m.yaw) * 12, 6, m.z + Math.cos(m.yaw) * 12, 50, 24); cam.shake = Math.max(cam.shake, .8); sfx(1, 320, .6); }
+  else if (m.move === 'breath') sfx(1, 700, 1.4);
+  else sfx(.3, m.move === 'glob' ? 900 : 350, .15);
+}
+const strikeCall = m => { say('⚠ KAIJU: ' + ({ stomp: 'STOMP', swipe: 'CLAW SWEEP', breath: 'ATOM BREATH' })[m.move] + ' ⚠', m.wind); sfx(.8, 240, .7); };
+function stepBeast(m, dt, live) {
+  m.px = m.x; m.py = m.y; m.pz = m.z; m.inv -= dt; m.hurtT -= dt; m.ccGuard -= dt; m.dazed -= dt;
+  if (m.dead) { m.fall += dt; m.y = Math.max(0, m.y - 20 * dt); return; }
+  const enraged = m.huge && m.hp < m.max / 2;
+  if (enraged && !m.called) { m.called = true; for (let i = 0; i < 5; i++) spawnBeast('crawler'); say('THE KAIJU CALLS ITS BROOD', 2); sfx(1, 500, 1); }
+  if (!m.huge) m.vy = Math.max(m.vy - 45 * dt, -60);
+  let t = null, flat = Infinity;
+  for (const r of live) { const d = Math.hypot(r.x - m.x, r.z - m.z); if (d < flat) { flat = d; t = r; } }
+  const quick = enraged ? 1.4 : 1;
+  if (m.stun > 0) { m.stun -= dt; m.state = 'walk'; }
+  else if (m.dazed > 0 || !t) { m.vx = m.vz = 0; m.state = 'walk'; }
+  else if (m.state === 'walk') {
+    m.yaw = Math.atan2(t.x - m.x, t.z - m.z);
+    const spit = m.type === 'spitter', near = spit ? 20 : m.r + 2;
+    const go = flat > near + (spit ? 8 : 0) ? 1 : spit && flat < near - 6 ? -1 : 0;
+    m.vx = Math.sin(m.yaw) * m.speed * quick * go; m.vz = Math.cos(m.yaw) * m.speed * quick * go;
+    m.cd -= dt * quick;
+    if (m.cd <= 0) {
+      const move = m.huge ? (flat < 26 && t.y < 28 ? pick(['stomp', 'swipe']) : flat < 100 ? 'breath' : '') : spit ? (flat < 55 ? 'glob' : '') : flat < m.r + 3.5 && t.y - m.y < m.h + 2 ? 'bite' : '';
+      if (move) { m.state = 'wind'; m.move = move; m.t = 0; m.tx = t.x; m.ty = t.y + 1; m.tz = t.z; if (m.huge) strikeCall(m); }
+    }
+    if (!m.huge && !spit && t.y - m.y > 6 && m.grounded) m.vy = m.type === 'crawler' ? 34 : 28;     // leaps at anyone above
+  } else if (m.state === 'wind') {
+    m.vx = m.vz = 0; m.t += dt;
+    if (m.move !== 'breath' || m.t < .7) { m.yaw = Math.atan2(t.x - m.x, t.z - m.z); m.tx = t.x; m.ty = t.y + 1; m.tz = t.z; }
+    if (m.t >= m.wind / quick) { beastStrike(m, t, flat); strikeShow(m); }
+  } else if (m.state === 'act') {
+    m.t += dt; m.vx = m.vz = 0;
+    if (m.move === 'breath') {                                // a beam that creeps after you
+      const k = Math.min(1, 1.3 * dt);
+      m.tx += (t.x - m.tx) * k; m.ty += (t.y + 1 - m.ty) * k; m.tz += (t.z - m.tz) * k; m.yaw = Math.atan2(m.tx - m.x, m.tz - m.z);
+      if (m.t >= m.hits * .22) {
+        m.hits++;
+        const from = mouth(m), d = [m.tx - from[0], m.ty - from[1], m.tz - from[2]], l = Math.hypot(...d) || 1, u = d.map(v => v / l);
+        const reach = raycast(from, u, l + 12)?.t ?? l + 12;
+        for (const r of live) {
+          const p = [r.x - from[0], r.y + 1 - from[1], r.z - from[2]], k2 = clamp(dot(p, u), 0, reach);
+          if (Math.hypot(p[0] - u[0] * k2, p[1] - u[1] * k2, p[2] - u[2] * k2) < 3.5) strikeRaider(r, 9, m.x, m.z, 16);
+        }
+        wreck(from[0] + u[0] * reach, from[1] + u[1] * reach, from[2] + u[2] * reach, 4.5, 24);
+      }
+    }
+    if (m.t >= (m.move === 'breath' ? 1.6 : .35)) { m.state = 'walk'; m.t = 0; m.cd = m.huge ? 1.8 : rr(.9, 1.8); }
+  }
+  const bx = beastMove(m, 'x', m.vx * dt), bz = beastMove(m, 'z', m.vz * dt);
+  if ((bx || bz) && m.type === 'crawler') m.vy = Math.max(m.vy, 18);                  // up the wall
+  else if ((bx || bz) && !(m.stun > 0)) wreck(m.x + Math.sin(m.yaw) * (m.r + 1), m.y + 1.5, m.z + Math.cos(m.yaw) * (m.r + 1), 2.6);
+  if (m.huge && (m.vx || m.vz) && !((m.hops -= dt) > 0)) {      // flattens what it walks through
+    m.hops = .2; wreck(m.x + Math.sin(m.yaw) * 7, rr(2, 18), m.z + Math.cos(m.yaw) * 7, 8.5, 20); cam.shake = Math.max(cam.shake, clamp(1 - flat / 90, 0, .45));
+  }
+  m.grounded = false;
+  if (beastMove(m, 'y', m.vy * dt)) { if (m.vy < 0) m.grounded = true; m.vy = 0; }
+  if (m.y <= 0) { m.y = 0; m.vy = 0; m.grounded = true; }
+  if (m.grounded && m.stun > 0) { m.vx *= 1 - 5 * dt; m.vz *= 1 - 5 * dt; }
+  const edge = HALF * BLOCK - 3;
+  m.x = clamp(m.x, -edge, edge); m.z = clamp(m.z, -edge, edge);
+  m.phase += Math.hypot(m.vx, m.vz) * dt * (m.huge ? .45 : .5);
+}
+function stepGlobs(dt, live) {
+  for (let i = raid.globs.length - 1; i >= 0; i--) {
+    const g = raid.globs[i];
+    g.v[1] -= 30 * dt;
+    for (let a = 0; a < 3; a++) g.p[a] += g.v[a] * dt;
+    const got = live.find(r => Math.hypot(r.x - g.p[0], r.y + 1.2 - g.p[1], r.z - g.p[2]) < 2.2);
+    if (!got && g.p[1] > 0 && !hitPoint(...g.p, .4)) continue;
+    if (got) strikeRaider(got, BEASTS.spitter.hit, g.p[0] - g.v[0], g.p[2] - g.v[2], 10);
+    wreck(g.p[0], g.p[1], g.p[2], 2.4, 12); raid.globs.splice(i, 1);
+  }
+}
+// the host runs the monsters and the waves
+function stepRaid(dt) {
+  if (coop && fighting) stepAlly(dt);
+  if (gameType !== 'kaiju') return;
+  beastStore();
+  if (!fighting) return;
+  if (coop && !coop.hosting) for (const m of raid.mobs) { m.inv -= dt; m.hurtT -= dt; }     // these count down where the monsters are not run
+  if (!coop || coop.hosting) {
+    const live = raiders().filter(r => !r.down);
+    for (const m of [...raid.mobs]) stepBeast(m, dt, live);
+    raid.mobs = raid.mobs.filter(m => !m.dead || m.fall < (m.huge ? 4 : 1.2));
+    stepGlobs(dt, live);
+    if (raid.phase === 'wait' && (raid.t -= dt) <= 0) {
+      raid.phase = 'fight';
+      for (const [type, n] of Object.entries(WAVES[raid.wave])) for (let i = 0; i < (coop && type !== 'kaiju' ? Math.ceil(n * 1.4) : n); i++) spawnBeast(type);
+      raid.total = raid.mobs.reduce((s, m) => s + m.max, 0) || 1;
+      waveCall();
+    } else if (raid.phase === 'fight' && raid.mobs.every(m => m.dead)) {
+      if (++raid.wave === WAVES.length) raid.phase = 'won';
+      else { raid.phase = 'wait'; raid.t = WAVE_GAP; }
+    }
+    if ((raid.phase === 'wait' || raid.phase === 'fight') && live.length === 0) raid.phase = 'lost';
+  }
+  stepRaider(dt);
+}
+const waveCall = () => { say(WAVES[raid.wave]?.kaiju ? '⚠ THE KAIJU IS HERE ⚠' : 'WAVE ' + (raid.wave + 1), 2.2); sfx(1, 500, .8); };
+// each player looks after their own healing, getting back up, and the end of the run
+function stepRaider(dt) {
+  if (raid.wave > raid.seen && raid.phase === 'wait') {
+    raid.seen = raid.wave; say('WAVE CLEARED', 1.8); sfx(1, 1400, .5);
+    if (P.death) revive(); else P.hp = Math.min(100, P.hp + WAVE_HEAL);
+  }
+  if (P.death && coop && raid.phase !== 'lost' && raid.phase !== 'won' && (raid.down -= dt) <= 0) revive();
+  if ((raid.phase === 'won' || raid.phase === 'lost') && raid.over >= 0 && (raid.over += dt) > 4) {
+    raid.over = -1; mode = 'pause'; keys.clear(); pressed.clear(); released.clear(); P.charge = -1;
+    if (locked()) document.exitPointerLock();
+    show('raidover');
+  }
+}
+function revive() {
+  P.death = null; P.hp = 50; P.iframe = 2.5;
+  const a = coop?.ally;
+  if (a && !a.down) Object.assign(P, { x: a.x, y: a.y, z: a.z, px: a.x, py: a.y, pz: a.z });
+  say('BACK ON YOUR FEET', 1.5); dust(P.x, P.y, P.z, 20, 10);
+}
+function raidDown() {
+  if (P.death) return;
+  P.hp = 1; die(P, null, raid.focus || { x: P.x, z: P.z + 1 }); raid.down = DOWN_TIME;
+}
+function raidAgain() {
+  resetWorld(); waves = []; flames = []; slides = []; rubble = []; startRaid();
+  if (coop) { coop.carves.length = coop.fx.length = 0; coopSpawn(); }
+  resume();
+}
+
+// ── co-op: two fighters against the monsters. The host runs them; the other side is told where they are ──
+function startCoop(theirKind, hosting) {
+  coop = { hosting, kind: theirKind, state: null, at: 0, ping: 0, carves: [], fx: [], theirThrows: new Map(), throwing: false, pose: null, cooldowns: false,
+    ally: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, down: false, death: null } };
+  gameType = 'kaiju'; applySettings(); coop.pose = Object.assign({}, pose);
+  setMatch(pickWho, 'beast'); startRaid(); coopSpawn(); resume();
+  say('KAIJU ATTACK  ·  CO-OP', 2.4);
+}
+function coopSpawn() {
+  const x = coop.hosting ? -4 : 4, z = HOME[2] - 20;
+  Object.assign(P, { x, y: 0, z, px: x, py: 0, pz: z, hp: 100, dashes: maxDashes(), ammo: maxAmmo(), death: null });
+  Object.assign(coop.ally, { x: -x, y: 0, z, down: false, death: null }); coop.state = null;
+}
+function stepAlly(dt) {
+  const m = coop.state, a = coop.ally;
+  if (a.death) a.death.t += dt;
+  if (!m) return;
+  const age = Math.min(.15, (performance.now() - coop.at) / 1000), k = Math.min(1, dt * 18);
+  for (const [p, v] of [['x', 'vx'], ['y', 'vy'], ['z', 'vz']]) {
+    const target = num(m.s[p], -400, 400) + num(m.s[v], -130, 130) * age * (p === 'y' && m.s.grounded ? 0 : 1);
+    a[p] += (target - a[p]) * (Math.abs(target - a[p]) > 15 ? 1 : k); a[v] = num(m.s[v], -130, 130);
+  }
+  a.yaw = num(m.s.yaw, -1e4, 1e4);
+}
+const tenth = v => Math.round(v * 10) / 10;
+function coopTick() {
+  if (!link) return;
+  const msg = myState(coop);
+  msg.down = P.death ? 1 : 0;
+  if (coop.hosting) msg.r = { w: raid.wave, p: raid.phase, t: tenth(raid.t), total: raid.total, g: raid.globs.slice(0, 12).map(g => g.p.map(tenth)),
+    m: raid.mobs.slice(0, 32).map(m => [m.id, m.type, tenth(m.x), tenth(m.y), tenth(m.z), tenth(m.yaw), Math.ceil(m.hp), m.max, m.state, m.move, tenth(m.t), tenth(m.tx), tenth(m.ty), tenth(m.tz), m.dead ? 1 : 0, m.stun > 0 || m.dazed > 0 ? 1 : 0]) };
+  netSend(msg);
+  const f = raid.focus;
+  if (!coop.hosting && f && !f.huge && (E.stun > 0 || E.dazed > 0)) {     // I knocked one about: tell the host
+    netSend({ t: 'shove', id: f.id, x: E.vx, y: E.vy, z: E.vz, s: E.stun, d: E.dazed });
+    E.stun = f.stun = 0; E.dazed = f.dazed = 0;
+  }
+  if (performance.now() - pingAt > 1000) { pingAt = performance.now(); netSend({ t: 'ping', at: pingAt }); }
+}
+// the host's picture of the monsters replaces mine
+function takeRaid(r) {
+  const was = raid.phase;
+  raid.wave = num(r.w, 0, WAVES.length) | 0; raid.t = num(r.t, 0, 60); raid.total = num(r.total, 1, 1e6, 1);
+  if (['wait', 'fight', 'won', 'lost'].includes(r.p)) raid.phase = r.p;
+  if (was === 'wait' && raid.phase === 'fight') waveCall();
+  raid.globs = (Array.isArray(r.g) ? r.g : []).slice(0, 12).filter(Array.isArray).map(p => ({ p: [0, 1, 2].map(i => num(p[i], -400, 400)) }));
+  const old = new Map(raid.mobs.map(m => [m.id, m]));
+  raid.mobs = (Array.isArray(r.m) ? r.m : []).slice(0, 32).filter(a => Array.isArray(a) && Object.hasOwn(BEASTS, a[1])).map(a => {
+    const [id, type, x, y, z, yaw, hp, max, state, move, t, tx, ty, tz, dead, stunned] = a;
+    const at = [x, y, z].map(v => num(v, -400, 400));
+    const m = old.get(id) || Object.assign(newBeast(type, id, at[0], at[2], num(max, 1, 1e5, 1)), { y: at[1] });
+    const struck = m.state !== 'act' && state === 'act', wound = m.state !== 'wind' && state === 'wind';
+    m.px = m.x; m.py = m.y; m.pz = m.z;
+    m.vx = (at[0] - m.x) * 30; m.vz = (at[2] - m.z) * 30; m.phase += Math.hypot(at[0] - m.x, at[2] - m.z) * (m.huge ? .45 : .5);
+    if (dead && !m.dead) killBeast(m);
+    Object.assign(m, { x: at[0], y: at[1], z: at[2], yaw: num(yaw, -10, 10), hp: num(hp, 0, 1e5), state: String(state), move: String(move), t: num(t, 0, 30), tx: num(tx, -400, 400), ty: num(ty, -50, 400), tz: num(tz, -400, 400), dead: !!dead });
+    if (m.dead) m.fall += 1 / 30;
+    if (!stunned && !(m === raid.focus && E.stun > 0)) m.stun = m.dazed = 0;
+    if (wound && m.huge) strikeCall(m);
+    if (struck) strikeShow(m);
+    return m;
+  });
+  if (raid.focus && !raid.mobs.includes(raid.focus)) raid.focus = null;
+}
+function coopNet(m) {
+  if (m.t === 'state' && m.s && typeof m.s === 'object') {
+    coop.state = m; coop.at = performance.now();
+    takeWorld(m);
+    const a = coop.ally;
+    a.down = !!m.down;
+    if (a.down && !a.death) a.death = { kind: null, t: 0 }; else if (!a.down) a.death = null;
+    if (!coop.hosting && m.r) takeRaid(m.r);
+  } else if (m.t === 'mob' && coop.hosting) { const b = raid.mobs.find(b => b.id === m.id); if (b) hurtBeast(b, num(m.d, 0, 400), false); }
+  else if (m.t === 'shove' && coop.hosting) {
+    const b = raid.mobs.find(b => b.id === m.id);
+    if (b && !b.huge && !b.dead) {
+      Object.assign(b, { vx: num(m.x, -90, 90), vy: num(m.y, -90, 60), vz: num(m.z, -90, 90), stun: num(m.s, 0, 1.4), dazed: num(m.d, 0, 1) });
+      if (b === raid.focus) Object.assign(E, { x: b.x, z: b.z, vx: b.vx, vy: b.vy, vz: b.vz, stun: b.stun, dazed: b.dazed });
+    }
+  } else if (m.t === 'ouch' && !coop.hosting) hurtPlayer(num(m.d, 0, 40), num(m.x, -400, 400), num(m.z, -400, 400), num(m.k, 0, 40));
+  else if (m.t === 'again' && !coop.hosting) raidAgain();
+  else if (m.t === 'slide') landslide(num(m.x, -400, 400), num(m.y, 0, 300), num(m.z, -400, 400), num(m.yaw, -10, 10), false, true);
+  else if (m.t === 'topple') takeTopple(m);
+  else if (m.t === 'ping') netSend({ t: 'pong', at: m.at });
+  else if (m.t === 'pong') coop.ping = performance.now() - m.at | 0;
+}
+
+// ── drawing the monsters ──
+const SCALE = [.2, .42, .3], BELLY = [.68, .66, .42], CLAW = [.82, .78, .66], CRYSTAL = [1, .42, .08], REDEYE = [1, .12, .2], VENOM = [.45, 1, .25];
+function drawBeast(m, time) {
+  const a = drawAlpha, x = m.px + (m.x - m.px) * a, y = m.py + (m.y - m.py) * a, z = m.pz + (m.z - m.pz) * a;
+  const s = Math.sin(m.yaw), c = Math.cos(m.yaw), tip = m.dead ? -Math.min(1, m.fall / (m.huge ? 2 : .6)) * 1.45 : 0, ct = Math.cos(tip), st = Math.sin(tip);
+  const skin = col => m.hurtT > .08 ? [1, .9, .85] : col, k = m.huge ? 1.4 : 1;   // the big one is drawn larger than life
+  const part = (lx, ly, lz, w, h, d, col, mat = 0, pitch = 0) => {
+    const up = (ly * ct - lz * st) * k, fwd = (ly * st + lz * ct) * k, right = lx * k;
+    push(x + c * right + s * fwd, y + up, z - s * right + c * fwd, mat, w * k, h * k, d * k, m.yaw, mat ? col : skin(col), pitch + tip);
+  };
+  const wind = m.state === 'wind' ? Math.min(1, m.t / m.wind) : 0, walk = Math.sin(m.phase), act = m.state === 'act';
+  if (m.type === 'crawler') {
+    part(0, 1, -.2, 1.5, .8, 2.1, SCALE); part(0, .72, -.1, 1.2, .4, 1.9, BELLY);
+    part(0, 1.2 + wind * .5, 1.2, 1, .75, .9, SCALE); part(0, .85 + wind * .2, 1.5, .8, .22, .6, CLAW);
+    for (const side of [-1, 1]) {
+      part(side * .32, 1.35 + wind * .5, 1.66, .18, .14, .08, REDEYE, 3);
+      for (let i = -1; i <= 1; i++) { const step = walk * side * (i ? 1 : -1); part(side, .5 + Math.max(0, step) * .3, i * .75 + step * .3, .28, 1, .3, SCALE); }
+    }
+    for (let i = 0; i < 3; i++) part(0, 1.6, .5 - i * .65, .2, .55 - i * .08, .32, CRYSTAL, 3, -.4);
+  } else if (m.type === 'spitter') {
+    for (const side of [-1, 1]) { part(side * .45, .6, walk * side * .35, .4, 1.3, .5, SCALE); part(side * .22, 3.28, .87, .14, .14, .06, REDEYE, 3); }
+    part(0, 1.7, -.1, 1.4, 1.4, 1.3, SCALE, 0, .2); part(0, 1.8, .62, .9 + wind * .5, .9 + wind * .5, .5 + wind * .3, VENOM, 3);
+    part(0, 2.75, .2, .55, .9, .55, BELLY, 0, .35); part(0, 3.2, .45, .8, .65, .8, SCALE); part(0, 2.85, .8, .55, .18 + wind * .2, .35, CLAW);
+    part(0, 1.4, -1.1, .5, .4, 1.4, SCALE, 0, -.35);
+  } else if (m.type === 'brute') {
+    const raise = act && m.move === 'bite' ? -.2 : wind;
+    for (const side of [-1, 1]) {
+      part(side, .95, walk * side * .55, 1.05, 1.9, 1.2, SCALE);
+      part(side * 2.15, 2.9 + raise * 1.8, .4, .95, 2.3, 1, SCALE); part(side * 2.2, 1.55 + raise * 3.4, .8 + raise * .4, 1.35, 1.2, 1.4, BELLY);
+      part(side * .4, 4.5, 1.88, .24, .2, .08, REDEYE, 3);
+    }
+    part(0, 3.2, 0, 3.2, 2.6, 2.3, SCALE, 0, .25); part(0, 2.9, 1.05, 2.3, 1.7, .4, BELLY, 0, .25);
+    part(0, 4.4, 1.2, 1.4, 1.2, 1.3, SCALE); part(0, 3.9, 1.7, 1.1, .35, .6, CLAW);
+    for (let i = 0; i < 4; i++) part(0, 4.7 - i * .4, -.4 - i * .45, .4, .9, .55, CRYSTAL, 3, -.5);
+  } else drawKaiju(m, part, time, wind, walk, act);
+  if (m.dead) return;
+  if (!m.huge && m.hp < m.max) part(0, m.h + .7, 0, 2 * m.hp / m.max, .14, .1, [.4, 1, .45], 3);
+  if (m.dazed > 0 || m.stun > 0) drawStars(x, y + m.h + 1, z, time);
+}
+function drawKaiju(m, part, time, wind, walk, act) {
+  const breath = m.move === 'breath' && (m.state === 'wind' || act), swipe = m.move === 'swipe' && (m.state === 'wind' || act), stomp = m.move === 'stomp';
+  const glow = breath ? [.35, .85, 1] : CRYSTAL, pulse = breath ? 1 + (act ? .5 : wind * .5) : 1;
+  for (const side of [-1, 1]) {
+    const lift = stomp && side > 0 && m.state === 'wind' ? wind * 5 : Math.max(0, walk * side) * 1.6, step = walk * side * 2;
+    part(side * 3.2, 7.4 + lift * .5, -.6 + step * .4, 3.2, 5, 4, SCALE, 0, -.2);       // thigh
+    part(side * 3.4, 3.1 + lift, .2 + step, 2.4, 4.4, 2.6, SCALE, 0, .15);
+    part(side * 3.4, .8 + lift, 1.2 + step, 3, 1.5, 4.4, SCALE);
+    for (let i = -1; i <= 1; i++) part(side * 3.4 + i, .5 + lift, 3.7 + step, .55, .8, 1, CLAW);
+    // the right arm winds back, then comes across
+    const back = swipe && side > 0 && !act ? wind : 0, out = swipe && side > 0 && act ? 1 : 0;
+    const ax = side * (5.2 + back * 2.5 - out * 3), ay = back * 3 - out * 2, az = out * 7 - back * 3;
+    part(ax, 15.4 + ay, 1.4 + az * .5, 1.9, 5, 2.1, SCALE, 0, -.45);
+    part(ax + side * .4, 12.2 + ay, 3.8 + az, 1.7, 1.7, 4.4, SCALE, 0, .2);
+    for (let i = -1; i <= 1; i++) part(ax + side * .4 + i * .6, 11.5 + ay, 6.4 + az, .4, .5, 1.5, CLAW, 0, .3);
+    part(side * 1.1, 21.7, 6.35, .55, .45, .2, REDEYE, 3);
+  }
+  part(0, 10.4, -1, 7, 4.4, 5.6, SCALE);                       // hips
+  part(0, 14.4, 0, 8.2, 5.4, 6, SCALE, 0, .22);                // chest
+  part(0, 12.6, 3, 5, 6.6, .9, BELLY, 0, .14);
+  part(0, 18.2, 2.2, 4.4, 4, 4, SCALE, 0, .45);                // neck
+  part(0, 21.4, 4, 3.9, 3, 4.6, SCALE);                        // head
+  part(0, 21, 6.8, 2.9, 1.4, 2.6, SCALE);
+  const gape = breath ? 1.4 * (act ? 1 : wind) : .2;
+  part(0, 19.9 - gape, 6, 2.5, .7, 3.6, BELLY, 0, gape * .18);
+  for (let i = -1; i <= 1; i++) { part(i * .9, 20.1, 7.9, .3, .6, .3, CLAW); part(i * .7, 20.3 - gape, 7.5, .26, .5, .26, CLAW); }
+  for (const side of [-1, 1]) part(side * 1.5, 23.4, 2.6, .7, 2.2, .7, CLAW, 0, -.7);
+  for (let i = 0; i < 6; i++) {                                // tail
+    const k = i / 6, swing = Math.sin(time * 1.6 - i * .7) * i * .55;
+    part(swing, Math.max(1.2, 9.4 - i * 1.7), -4.6 - i * 2.9, 4.6 - k * 3.6, 3.4 - k * 2.4, 3.4, SCALE, 0, -.4 + k * .35);
+    if (i < 4) part(swing, Math.max(2.6, 11.8 - i * 1.9), -4.6 - i * 2.9, .6, 2 - i * .25, 1.4, glow, 3, -.6);
+  }
+  for (let i = 0; i < 7; i++) { const arc = Math.sin(i / 6 * 3.14); part(0, 21.6 - i * 1.75, -.2 - arc * 3.6, .9, (1.6 + arc * 3) * pulse, 1.6, glow, 3, -.75); }
+}
+function drawBeasts(time) {
+  for (const m of raid.mobs) {
+    drawBeast(m, time);
+    if (m.dead || !m.huge) continue;
+    if (m.state === 'wind' && m.move !== 'breath') {           // where it is about to hit
+      const sweep = m.move === 'swipe', r = sweep ? 25 : 26, from = sweep ? m.yaw - 1.65 : 0, span = sweep ? 3.3 : 6.2832;
+      for (let i = 0; i <= 36; i++) { const a = from + span * i / 36; push(m.x + Math.sin(a) * r, .35, m.z + Math.cos(a) * r, 3, 2.4, .3, .5, a, REDEYE); }
+    }
+    if (m.move === 'breath' && (m.state === 'wind' || m.state === 'act')) {
+      const from = mouth(m), d = [m.tx - from[0], m.ty - from[1], m.tz - from[2]], l = Math.hypot(...d) || 1, u = d.map(v => v / l);
+      const reach = raycast(from, u, l + 12)?.t ?? l + 12, to = from.map((v, i) => v + u[i] * reach);
+      if (m.state === 'wind') beamBox(from, to, .15, .15, [.35, .85, 1], 3);
+      else {
+        const w = 1.5 + Math.sin(time * 40) * .25;
+        beamBox(from, to, w, w, [.2, .6, 1], 3); beamBox(from, to, w * .45, w * 1.2, [.85, 1, 1], 3);
+        push(...to, 3, 3, 3, 3, time * 9, [.5, .9, 1], time * 7);
+      }
+    }
+  }
+  for (const g of raid.globs) { push(...g.p, 3, 1, 1, 1, time * 8, VENOM, time * 6); push(...g.p, 0, .6, .6, .6, -time * 5, [.25, .6, .15]); }
+}
+// the top-of-screen readout in place of the rival's bar
+function raidHud() {
+  const bar = $('boss');
+  bar.style.display = gameType === 'kaiju' && (raid.phase === 'wait' || raid.phase === 'fight') ? 'block' : 'none';
+  if (gameType !== 'kaiju') return;
+  const live = raid.mobs.filter(m => !m.dead), big = live.find(m => m.huge), last = raid.wave >= WAVES.length - 1;
+  bar.style.color = '#ffe0d0';
+  bar.children[0].textContent = raid.phase === 'wait' ? (last ? 'THE KAIJU' : 'WAVE ' + (raid.wave + 1) + ' / ' + (WAVES.length - 1)) + ' IN ' + Math.ceil(raid.t)
+    : big ? 'THE KAIJU' + (live.length > 1 ? '  ·  brood ' + (live.length - 1) : '') + '  ·  ' + Math.hypot(big.x - P.x, big.z - P.z).toFixed(0) + ' m'
+    : 'WAVE ' + (raid.wave + 1) + ' / ' + (WAVES.length - 1) + '  ·  ' + live.length + ' left';
+  bar.children[1].firstChild.style.background = big ? '#ff5a1f' : '#5fd45a';
+  bar.children[1].firstChild.style.width = (raid.phase !== 'fight' ? 0 : big ? big.hp / big.max : live.reduce((s, m) => s + m.hp, 0) / raid.total) * 100 + '%';
 }
 
 // ───────────────────────── FIREBOI: the dual-sword rival ─────────────────────────
@@ -3109,10 +3564,11 @@ let waves = [], fighting = false;
 const HOME = [0, 0, 38];
 function resetEnemy() {
   E.max = ROSTER[foe].hp;
-  Object.assign(E, { x: HOME[0], y: HOME[1], z: HOME[2], px: HOME[0], py: HOME[1], pz: HOME[2], vx: 0, vy: 0, vz: 0, yaw: Math.PI,
+  Object.assign(E, { huge: false, x: HOME[0], y: HOME[1], z: HOME[2], px: HOME[0], py: HOME[1], pz: HOME[2], vx: 0, vy: 0, vz: 0, yaw: Math.PI,
     hp: E.max, awake: false, dead: false, state: 'idle', t: 0, cd: 1, hurtT: 0, inv: 0, hits: 0, target: [0, 0, 0], dir: [0, 0, 1],
     death: null, enraged: false, inferno: 0, titan: 0, clones: [], drive: null, yell: null, cutMark: null, dazed: 0, ccGuard: 0, stun: 0, stunned: false, stunFor: 0, poise: 0, flung: false, grounded: true, last: '', phase: 0, carveT: 0, chase: 0, hops: 0, poked: 0, pokeT: 0, guard: 0, dodged: false });
   waves = []; slides = []; rubble = []; flames = []; E.swing = 0;
+  E.dead = gameType !== 'duel';
 }
 E.max = 900;
 
@@ -3162,6 +3618,10 @@ const CUT_MARK = 1.4;
 // everything the player does goes through carve(), so that is also what hurts him
 function damageEnemy(dmg) {
   if (E.dead || E.inv > 0 || truce.t > 0) return;
+  if (gameType === 'kaiju') {
+    E.inv = .12; buildHeat(dmg); infernoBurst(dmg);
+    return hurtBeast(raid.focus, dmg * (ROSTER[who].deal || 1) * heatBoost());
+  }
   if (pvp) {
     E.inv = .14; E.hurtT = .18;
     const sent = dmg * netDeal(who) * heatBoost() * damagePerk();
@@ -3222,11 +3682,16 @@ function die(o, kind, killer) {
 // my own knockout against the computer, or online
 function playerDown() {
   if (pvp) return pvpDown();
+  if (gameType === 'kaiju') return raidDown();
+  if (gameType === 'roam') { P.hp = 100; return; }
   if (P.death) return;
   P.hp = 1; tally.theirs++; die(P, foeUlting() ? foe : null, E); startTruce(true); popup.t = 0;
 }
+// the stand-in rival for the monster modes; hidden from the character screens
+Object.defineProperty(ROSTER, 'beast', { value: { name: 'KAIJU', size: .9, armor: 1, power: 1.25, hp: 100, tempo: 1, moves: [] } });
 const foeName = () => ROSTER[foe].name + (foe === who ? ' (MIRROR)' : '');
 function strikeEnemy(x, y, z, r) {
+  if (gameType === 'kaiju') return strikeBeasts(x, y, z, r);
   if (E.dead) return;
   const d = Math.hypot(E.x - x, clamp(y, E.y, E.y + 2.7) - y, E.z - z);
   if (d < r + ROSTER[foe].size) damageEnemy(r >= 7 ? 30 : r >= 5 ? 18 : 8);
@@ -3235,7 +3700,7 @@ function strikeEnemy(x, y, z, r) {
 function wreck(x, y, z, r, push = 18) { byEnemy = true; const n = carve(x, y, z, r, push); byEnemy = false; return n; }
 
 function hurtPlayer(dmg, fx, fz, knock = 18) {
-  if (truce.t > 0 || debug || P.iframe > 0 || P.dash > 0 || P.kick || P.storm || P.cm?.name === 'dash') return false;   // dashing dodges
+  if (P.death || truce.t > 0 || debug || P.iframe > 0 || P.dash > 0 || P.kick || P.storm || P.cm?.name === 'dash') return false;   // dashing dodges
   if (who === 'slash' && P.cm?.name === 'parry' && P.cm.t < PARRY_TIME * (perk('parry') ? 1.5 : 1)) {
     const dx = E.x - P.x, dz = E.z - P.z, d = Math.hypot(dx, dz) || 1;
     if (d < 12 && !E.dead) Object.assign(E, { vx: dx / d * 36, vz: dz / d * 36, vy: 14, stun: .8 });
@@ -3523,14 +3988,15 @@ function enemyMove(axis, d) {
 function stepEnemy(dt) {
   E.px = E.x; E.py = E.y; E.pz = E.z;
   P.iframe -= dt; P.hurtT -= dt;
-  if (!pvp && P.iframe < -4 && P.hp < 100) P.hp = Math.min(100, P.hp + dt * 12);        // recover when left alone
+  if (!pvp && gameType !== 'kaiju' && P.iframe < -4 && P.hp < 100) P.hp = Math.min(100, P.hp + dt * 12);        // recover when left alone
   E.inv -= dt; E.hurtT -= dt; E.ccGuard -= dt; E.inferno -= dt; E.titan -= dt;
   for (const o of [P, E]) if (o.cutMark && (o.cutMark.t -= dt) <= 0) o.cutMark = null;
   if (E.railBeam && (E.railBeam.t -= dt) <= 0) E.railBeam = null; if (pvp) E.dazed -= dt;
-  fxLog = pvp ? pvp.fx : null;
+  fxLog = net() ? net().fx : null;
   stepShots(dt);
   fxLog = null;
   stepSlides(dt);
+  if (gameType !== 'duel') return stepRaid(dt);
   if (pvp) return remoteStep(dt);                           // a person is driving the rival
   if (fighting) stepClones(E.clones, false, dt);
   if (E.dead) { E.px = E.x; E.py = E.y; E.pz = E.z; E.vy = Math.max(E.vy - 45 * dt, -60); if (E.death && enemyMove('y', E.vy * dt)) E.vy = 0; if (E.y < 0) E.y = 0; return; }
@@ -4068,6 +4534,7 @@ function drawEnemy(time, alpha) {
   const top = { ninja: 2.9, civ: 2.4, hero: 2.7, cinder: 3.9, brute: 4.7, halo: 3.3, slash: 3.3, shoot: 3.2 };
   if (!E.dead && E.dazed > 0) drawStars(E.x, E.y + top[foe], E.z, time);
   if (P.stunT > 0) drawStars(P.x, P.y + top[who], P.z, time);
+  if (gameType !== 'duel') { if (coop) drawRemote(time, coop, coop.ally, coop.kind); return drawBeasts(time); }
   if (pvp) return drawRemote(time);
   if (E.dead && !E.death) return;
   const v = Object.assign({}, E, { x: E.px + (E.x - E.px) * alpha, y: E.py + (E.y - E.py) * alpha, z: E.pz + (E.z - E.pz) * alpha });
@@ -5614,7 +6081,7 @@ function render(dt, time, alpha = 1) {
 // ───────────────────────── events + loop ─────────────────────────
 const locked = () => document.pointerLockElement === canvas;
 // ───────────────────────── online 1v1 (WebRTC, peer to peer) ─────────────────────────
-const PROTO = 18;
+const PROTO = 19;
 const PEER_LIB = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';   // only loaded when you go online
 const LOCAL_NET = new URLSearchParams(location.search).get('net') === 'local';   // two tabs on one computer, for testing
 // the parts of a fighter the other side needs in order to draw them
@@ -5685,23 +6152,23 @@ function openRoom(hosting, code) {
 }
 function netClose() {
   netSend({ t: 'bye' });
-  link?.close(); link = null; pvp = null;
+  link?.close(); link = null; pvp = null; coop = null;
 }
 function linkDown(why) {
   if (!link) return;
   link = null;
-  const playing = !!pvp;
-  pvp = null; applySettings();
+  const playing = !!net();
+  pvp = null; coop = null; applySettings();
   if (playing) { toMain(); notice = why; show('main'); } else setStatus(why);
 }
 function linkUp(api, hosting) {
   link = api;
   setStatus('Connected. Starting…');
-  netSend({ t: 'hello', v: PROTO, kind: pickWho, hosting, cd: !!settings.cooldowns, bo: !!settings.bo5, rb: !!settings.rebuild });
+  netSend({ t: 'hello', v: PROTO, kind: pickWho, hosting, cd: !!settings.cooldowns, bo: !!settings.bo5, rb: !!settings.rebuild, co: !!settings.coop });
 }
 
 function startPvp(theirKind, hosting) {
-  pvp = { hosting, carves: [], fx: [], theirThrows: new Map(), throwing: false, calling: '', pin: null, state: null, at: 0, ping: 0, mine: 0, theirs: 0, downAt: 0, pose: null, sent: 0,
+  gameType = 'duel'; pvp = { hosting, carves: [], fx: [], theirThrows: new Map(), throwing: false, calling: '', pin: null, state: null, at: 0, ping: 0, mine: 0, theirs: 0, downAt: 0, pose: null, sent: 0,
     bo5: false, stage: '', perks: new Set(), theirPerks: new Set(), myPick: null, theirPick: null, pickT: 0, again: false, theyAgain: false };
   applySettings(); pvp.pose = Object.assign({}, pose);
   setMatch(pickWho, theirKind);
@@ -5731,7 +6198,12 @@ function onNet(m) {
   byUlt = !!m.u && (m.t === 'hit');
   if (m.t === 'hello') {
     if (m.v !== PROTO) return setStatus('The two of you are running different versions. Both refresh the page.');
-    if (!ROSTER[m.kind] || pvp) return;
+    if (!Object.keys(ROSTER).includes(m.kind) || net()) return;
+    if (m.hosting ? m.co : settings.coop) {                  // the host decides what we are playing
+      startCoop(m.kind, !m.hosting);
+      coop.cooldowns = m.hosting ? !!m.cd : !!settings.cooldowns;
+      return;
+    }
     startPvp(m.kind, !m.hosting);
     pvp.cooldowns = m.hosting ? !!m.cd : !!settings.cooldowns;
     pvp.bo5 = m.hosting ? !!m.bo : !!settings.bo5;
@@ -5741,6 +6213,7 @@ function onNet(m) {
     return;
   }
   if (m.t === 'bye') return linkDown('The other player left.');
+  if (coop) return coopNet(m);
   if (!pvp) return;
   if (m.t === 'pick') {                                       // they changed fighter
     if (!ROSTER[m.kind] || pvp.bo5) return;
@@ -5761,14 +6234,8 @@ function onNet(m) {
   }
   if (m.t === 'state' && m.s && typeof m.s === 'object') {
     pvp.state = m; pvp.at = performance.now();
-    if (Array.isArray(m.f)) playFx(m.f);
-    showThrows(Array.isArray(m.o) ? m.o.filter(Array.isArray) : []);     // none listed = all have landed
     callOut(m.s);
-    if (Array.isArray(m.c)) for (const c of m.c.slice(0, CARVE_SYNC)) {
-      remoteCarve = byEnemy = true;
-      carve(num(c[0], -400, 400), num(c[1], -5, 300), num(c[2], -400, 400), num(c[3], 0, 30), num(c[4], -50, 60));
-      remoteCarve = byEnemy = false;
-    }
+    takeWorld(m);
     // are they holding on to me?
     const g = m.g;
     const was = pvp.pin;
@@ -5801,19 +6268,28 @@ function onNet(m) {
     P.vx = num(m.x, -90, 90); P.vy = num(m.y, -20, 60); P.vz = num(m.z, -90, 90); P.grounded = false; P.flying = false;
   } else if (m.t === 'down') { if (!E.death) { pvp.mine++; die(E, m.u ? who : null, P); startTruce(true); popup.t = 0; } }
   else if (m.t === 'slide') landslide(num(m.x, -400, 400), num(m.y, 0, 300), num(m.z, -400, 400), num(m.yaw, -10, 10), false, true);
-  else if (m.t === 'topple') {
-    const b = buildings[m.i | 0];
-    if (b) {
-      dropTower(b, num(m.cut, 0, b.ny - 1) | 0, !!m.alongX, m.sign > 0 ? 1 : -1, true, num(m.diag, 0, 7) | 0);
-      say('TOWER FALLING!', 1.6); sfx(1, 300, 1.2);
-    }
-  }
+  else if (m.t === 'topple') takeTopple(m);
   else if (m.t === 'ping') netSend({ t: 'pong', at: m.at });
   else if (m.t === 'pong') pvp.ping = performance.now() - m.at | 0;
 }
 
+function takeWorld(m) {
+  if (Array.isArray(m.f)) playFx(m.f);
+  showThrows(Array.isArray(m.o) ? m.o.filter(Array.isArray) : []);     // none listed = all have landed
+  if (Array.isArray(m.c)) for (const c of m.c.slice(0, CARVE_SYNC)) {
+    remoteCarve = byEnemy = true;
+    carve(num(c[0], -400, 400), num(c[1], -5, 300), num(c[2], -400, 400), num(c[3], 0, 30), num(c[4], -50, 60));
+    remoteCarve = byEnemy = false;
+  }
+}
+function takeTopple(m) {
+  const b = buildings[m.i | 0];
+  if (!b) return;
+  dropTower(b, num(m.cut, 0, b.ny - 1) | 0, !!m.alongX, m.sign > 0 ? 1 : -1, true, num(m.diag, 0, 7) | 0);
+  say('TOWER FALLING!', 1.6); sfx(1, 300, 1.2);
+}
 function playFx(list) {
-  const pal = foe === who ? FROST : FIRE;
+  const pal = (coop ? coop.kind : foe) === who ? FROST : FIRE;
   for (const f of list.slice(0, 100)) {
     if (!Array.isArray(f)) continue;
     const [kind, ...a] = f, n = i => num(a[i], -500, 500);
@@ -5828,14 +6304,14 @@ function playFx(list) {
 // Cars and people I pick up or throw: their positions go across so the other side sees them coming.
 function myThrows() {
   const out = [], r = v => Math.round(v * 10) / 10;
-  if (P.held?.o) { P.held.o.mine = true; pvp.throwing = true; }
-  if (!pvp.throwing) return out;
+  if (P.held?.o) { P.held.o.mine = true; net().throwing = true; }
+  if (!net().throwing) return out;
   for (const [type, list] of [['car', cars], ['civ', civs]]) list.forEach((o, i) => {
     if (!o.mine) return;
     if (!(o.held || o.flung)) { o.mine = false; return; }
     if (out.length < 6) out.push([type, i, r(o.x), r(o.y || 0), r(o.z), r(o.yaw), r(o.pitch || 0), r(o.roll || 0)]);
   });
-  pvp.throwing = !!(out.length || P.held?.o);
+  net().throwing = !!(out.length || P.held?.o);
   return out;
 }
 function showThrows(list) {
@@ -5846,11 +6322,11 @@ function showThrows(list) {
     seen.add(o);
     Object.assign(o, { held: true, flung: false, x: num(x, -400, 400), y: num(y, 0, 300), z: num(z, -400, 400), yaw: num(yaw, -1e4, 1e4) });
     if (type === 'car') { o.pitch = num(pitch, -1e4, 1e4); o.roll = num(roll, -1e4, 1e4); }
-    pvp.theirThrows.set(o, type);
+    net().theirThrows.set(o, type);
   }
-  for (const [o, type] of pvp.theirThrows) {
+  for (const [o, type] of net().theirThrows) {
     if (seen.has(o)) continue;
-    pvp.theirThrows.delete(o);
+    net().theirThrows.delete(o);
     o.held = false;
     dust(o.x, o.y || 0, o.z, type === 'car' ? 40 : 8, type === 'car' ? 18 : 6);       // it landed
     if (type === 'car') Object.assign(o, { wreck: 14, y: 0, pitch: 0, roll: 0 });
@@ -5883,21 +6359,27 @@ function callOut(st) {
 
 // 30 times a second: who I am right now
 let pingAt = 0;
-function netTick() {
-  if (!pvp || !link) return;
+function myState(n) {
   const st = {};
   for (const k of SHARED) st[k] = P[k];
   st.held = P.held ? { type: P.held.type, color: P.held.color } : null;
   const gripping = P.held?.type === 'rival' || P.cm?.carry || P.chain?.pulling && P.chain.ent?.type === 'rival';
   const shots = waves.filter(w => w.mine).slice(0, 8).map(w => ({ p: w.p, v: w.v, yaw: w.yaw, kind: w.kind, life: w.life, age: w.age }));
   const blocks = thrown.slice(0, 4).map(t => ({ p: t.p, color: t.color, spin: t.spin }));
+  const grip = gripping && n === pvp ? { x: E.x, y: E.y, z: E.z, swing: E.swing || 0 } : null;
   const msg = ({ t: 'state', s: JSON.parse(JSON.stringify(st, (k, v) => k === 'ent' || k === 'o' || v && v.nx !== undefined ? undefined : typeof v === 'number' ? Math.round(v * 100) / 100 : v)),
-    c: pvp.carves.splice(0), f: pvp.fx.splice(0), w: shots, b: blocks, g: gripping ? { x: E.x, y: E.y, z: E.z, swing: E.swing || 0 } : null, o: myThrows() });
+    c: n.carves.splice(0), f: n.fx.splice(0), w: shots, b: blocks, g: grip, o: myThrows() });
   // the real connection drops messages over 16 kB and ends the match, so shed the extras first
   for (const k of ['c', 'f', 'w', 'b', 'o']) if (!msg[k].length) delete msg[k];
   // only a busy update can come near the 16 kB limit, so only those are measured
   if ((msg.f?.length || 0) + (msg.c?.length || 0) > 40 && JSON.stringify(msg).length > 15000) { delete msg.f; }
-  netSend(msg);
+  return msg;
+}
+function netTick() {
+  if (coop) return coopTick();
+  if (!pvp || !link) return;
+  const gripping = P.held?.type === 'rival' || P.cm?.carry || P.chain?.pulling && P.chain.ent?.type === 'rival';
+  netSend(myState(pvp));
   // knockbacks I dealt this tick
   if (E.stun > 0 && !gripping) { netSend({ t: 'knock', x: E.vx, y: E.vy, z: E.vz }); E.stun = 0; E.flung = false; }
   if (performance.now() - pingAt > 1000) { pingAt = performance.now(); netSend({ t: 'ping', at: pingAt }); }
@@ -5921,23 +6403,23 @@ function remoteStep(dt) {
 }
 
 // borrow my own drawing code: briefly become them, draw, then switch back
-function drawRemote(time) {
-  if (pvp.pin) tumble(1, { x: P.x, y: P.y, z: P.z, yaw: P.yaw }, pvp.pin.swing);   // I am being swung about
-  const m = pvp.state;
+function drawRemote(time, n = pvp, body = E, kind = foe) {
+  if (pvp?.pin) tumble(1, { x: P.x, y: P.y, z: P.z, yaw: P.yaw }, pvp.pin.swing);   // I am being swung about
+  const m = n.state;
   if (!m) return;
   const saved = Object.assign({}, P), mine = { who, pose, butt, rest, tint }, first = dynCount;
   try {
-    Object.assign(P, heroBlank, m.s, { x: E.x, y: E.y, z: E.z, held: m.s.held || null });
+    Object.assign(P, heroBlank, m.s, { x: body.x, y: body.y, z: body.z, held: m.s.held || null });
     if (m.s.chain && !Array.isArray(m.s.chain.a)) P.chain = null;
-    who = foe; pose = pvp.pose; tint = foe === mine.who; remoteDrawing = true;
+    who = kind; pose = n.pose; tint = kind === mine.who; remoteDrawing = true;
     buildScene(time);
-    if (E.death) deathPose(first, { x: E.x, y: E.y, z: E.z, yaw: P.yaw }, E.death, time);
-    if (P.held?.type === 'rock') push(E.x, E.y + (foe === 'halo' ? 3.7 : 5.6), E.z, 0, 2.4, P.held.type === 'car' ? 1.2 : 1.8, 2.4, E.yaw, P.held.color || [.5, .2, .2]);
+    if (body.death) deathPose(first, { x: body.x, y: body.y, z: body.z, yaw: P.yaw }, body.death, time);
+    if (P.held?.type === 'rock') push(body.x, body.y + (kind === 'halo' ? 3.7 : 5.6), body.z, 0, 2.4, P.held.type === 'car' ? 1.2 : 1.8, 2.4, body.yaw, P.held.color || [.5, .2, .2]);
   } catch (e) { console.warn('could not draw the other player', e); }
   remoteDrawing = false;
   ({ who, pose, butt, rest, tint } = mine);
   Object.assign(P, saved);
-  if (m.g === null && E.swing) E.swing = 0;
+  if (!coop && m.g === null && E.swing) E.swing = 0;
   // their projectiles, drawn alongside mine
   const own = waves;
   try {
@@ -5959,7 +6441,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },
 };
 const saved0 = store.get(SET_KEY) || {};
-const settings = { quality: 0, cap60: true, volume: 1, fullscreen: true, debug: false, slow: 1, help: true, cooldowns: false, bo5: true, rebuild: true, secret: false, ...saved0, binds: { ...defaultBinds(), ...saved0.binds } };
+const settings = { quality: 0, cap60: true, volume: 1, fullscreen: true, debug: false, slow: 1, help: true, cooldowns: false, bo5: true, rebuild: true, coop: false, secret: false, ...saved0, binds: { ...defaultBinds(), ...saved0.binds } };
 function applySettings() {
   quality = clamp(settings.quality | 0, 0, QUALITY.length - 1); cap60 = !!settings.cap60;
   debug = !!settings.debug && !pvp; timeScale = debug ? settings.slow : 1;
@@ -5986,16 +6468,17 @@ function helpHTML() {
 // ── screens ──
 const btn = (label, act, extra = '') => `<button class="wide ${extra}" data-act="${act}">${label}</button>`;
 function selectScreen(which) {
+  const solo = which === 'who' && !online && pickType !== 'duel';
   const pick = which === 'who' ? pickWho : which === 'swap' ? swapPick : pickFoe, r = ROSTER[pick];
   const cards = Object.keys(ROSTER).filter(k => !ROSTER[k].secret || settings.secret).map(k => `<button class="card ${k === pick ? 'sel' : ''}" data-act="card" data-id="${k}"><img alt="" src="${thumbs[k] || ''}">${ROSTER[k].name}</button>`).join('');
   const stats = ['Power', 'Speed', 'Reach', 'Toughness'].map((n, i) => `<div class="stat"><span>${n}</span>${[1, 2, 3, 4, 5].map(v => `<i class="${v <= r.stats[i] ? 'on' : ''}"></i>`).join('')}</div>`).join('');
   const moves = r.moves.map(([a, name, what]) => `<div class="mv"><b>${bound(a)}</b><div>${name}<small>${what}</small></div></div>`).join('');
   return `<div class="pane left"><h2>${which === 'foe' ? 'CHOOSE YOUR RIVAL' : 'CHOOSE YOUR FIGHTER'}</h2>
-    <p class="sub">${which === 'swap' ? 'The round restarts for both of you. The score stays.' : which === 'who' ? 'Step 1 of 2' : 'Step 2 of 2 · you are ' + ROSTER[pickWho].name + (pick === pickWho ? ' · mirror match' : '')}</p>
-    <div class="grid">${cards}</div>${which === 'swap' ? btn('Switch fighter ▸', 'doSwap', 'go') : btn(which === 'who' ? (online ? 'Go online ▸' : 'Confirm fighter ▸') : 'Start match ▸', which === 'who' ? 'toFoe' : 'start', 'go')}${btn('◂ Back', 'back')}</div>
+    <p class="sub">${which === 'swap' ? 'The round restarts for both of you. The score stays.' : solo ? (pickType === 'roam' ? 'Free Roam: the city is yours, with no enemies.' : 'Kaiju Attack: survive three waves, then bring down the Kaiju.') : which === 'who' ? 'Step 1 of 2' : 'Step 2 of 2 · you are ' + ROSTER[pickWho].name + (pick === pickWho ? ' · mirror match' : '')}</p>
+    <div class="grid">${cards}</div>${solo ? btn('Start ▸', 'start', 'go') : which === 'swap' ? btn('Switch fighter ▸', 'doSwap', 'go') : btn(which === 'who' ? (online ? 'Go online ▸' : 'Confirm fighter ▸') : 'Start match ▸', which === 'who' ? 'toFoe' : 'start', 'go')}${btn('◂ Back', 'back')}</div>
     <div class="pane right"><h2>${r.name}</h2><p class="sub">${r.role}</p><p>${r.desc}</p>${stats}<h2 style="margin-top:16px">MOVES</h2>${moves}</div>`;
 }
-let online = false, swapPick = 'hero';
+let online = false, swapPick = 'hero', pickType = 'duel';
 // online: someone changed fighter, so both sides rebuild the city and start the round again
 function swapMatch(mine, theirs) {
   setMatch(mine, theirs);
@@ -6006,7 +6489,8 @@ function swapMatch(mine, theirs) {
 const SCREENS = {
   swap: () => selectScreen('swap'),
   mp: () => `<div class="pane center"><h2>PLAY ONLINE</h2><p class="sub">You are ${ROSTER[pickWho].name}. One of you hosts, the other types the code.</p>
-    <div class="row"><span>Match (the host decides)</span><button data-act="rounds">${settings.bo5 ? 'Best of 5, with upgrades' : 'Endless'}</button></div>
+    <div class="row"><span>Mode (the host decides)</span><button data-act="coop">${settings.coop ? 'Kaiju co-op' : '1v1 duel'}</button></div>
+    ${settings.coop ? '<p class="sub">Both of you against the monsters: three waves, then the Kaiju. If you go down you get back up after ten seconds, unless you are both down.</p>' : `<div class="row"><span>Match (the host decides)</span><button data-act="rounds">${settings.bo5 ? 'Best of 5, with upgrades' : 'Endless'}</button></div>`}
     ${btn('Host a game', 'host', 'go')}
     <div class="row"><input id="code" maxlength="8" placeholder="ROOM CODE" value="${joinCode}" autocomplete="off" style="font:inherit;text-transform:uppercase;letter-spacing:3px;padding:9px;border-radius:8px;border:1px solid #6fb7ff44;background:#16213a;color:#fff"><button data-act="join">Join</button></div>
     <p id="netstatus" style="min-height:3em;color:#ffd25a">${netStatus}</p>
@@ -6015,7 +6499,7 @@ const SCREENS = {
   main() {
     const sv = store.get(SAVE_KEY);
     return `<div class="pane title"><h1>Romeo's Super City Leveler 5000</h1><p class="sub">Movement · destruction · duels</p>
-      ${btn('New Game', 'new', 'go')}${btn('Multiplayer (1v1 online)', 'multi')}${btn('Load Game' + (sv && ROSTER[sv.who] ? `<br><small>${ROSTER[sv.who].name} vs ${ROSTER[sv.foe].name} · ${sv.when}</small>` : '<br><small>no saved game</small>'), 'load').replace('data-act="load"', 'data-act="load"' + (sv ? '' : ' disabled'))}
+      ${btn('New Game', 'new', 'go')}${btn('Kaiju Attack', 'kaiju')}${btn('Free Roam', 'roam')}${btn('Multiplayer (online)', 'multi')}${btn('Load Game' + (sv && ROSTER[sv.who] ? `<br><small>${ROSTER[sv.who].name} vs ${ROSTER[sv.foe].name} · ${sv.when}</small>` : '<br><small>no saved game</small>'), 'load').replace('data-act="load"', 'data-act="load"' + (sv ? '' : ' disabled'))}
       ${btn('Options', 'options')}${btn('Exit', 'exit')}<p class="sub">${notice}${integrated ? '<br>Running on the integrated GPU. Set your browser to High performance in Windows graphics settings for smoother play.' : ''}</p></div>`;
   },
   who: () => selectScreen('who'),
@@ -6027,7 +6511,11 @@ const SCREENS = {
     ${btn('Leave match', 'main')}</div>`,
   result: () => `<div class="pane center"><h2>${pvp.mine > pvp.theirs ? 'YOU WIN THE MATCH' : 'YOU LOSE THE MATCH'}</h2><p class="sub">${ROSTER[who].name} ${pvp.mine} - ${pvp.theirs} ${ROSTER[foe].name}</p>
     ${pvp.again ? '<p style="color:#ffd25a">Waiting for the other player…</p>' : btn(pvp.theyAgain ? 'Rematch (they are ready)' : 'Rematch', 'again', 'go')}${btn('Leave match', 'main')}</div>`,
-  pause: () => pvp ? `<div class="pane center"><h2>ONLINE MATCH</h2><p class="sub">${ROSTER[who].name} vs ${ROSTER[foe].name} · ${pvp.mine} - ${pvp.theirs} · ping ${pvp.ping} ms · the match keeps running</p>
+  raidover: () => `<div class="pane center"><h2>${raid.phase === 'won' ? 'KAIJU DEFEATED!' : 'THE CITY HAS FALLEN'}</h2><p class="sub">${ROSTER[who].name}${coop ? ' and ' + ROSTER[coop.kind].name : ''} · ${raid.phase === 'won' ? 'all waves cleared' : raid.wave >= WAVES.length - 1 ? 'beaten by the Kaiju' : 'overrun in wave ' + (raid.wave + 1)}</p>
+    ${coop && !coop.hosting ? '<p style="color:#ffd25a">The host can start another run…</p>' : btn('Play again', 'raidAgain', 'go')}${coop ? '' : btn('Change fighter', 'change')}${btn(coop ? 'Leave game' : 'Main menu', 'main')}</div>`,
+  pause: () => coop ? `<div class="pane center"><h2>KAIJU CO-OP</h2><p class="sub">${ROSTER[who].name} with ${ROSTER[coop.kind].name} · ping ${coop.ping} ms · the game keeps running</p>
+    ${btn('Back to the fight', 'resume', 'go')}${btn('Options', 'options')}${btn('Leave game', 'main')}</div>` : gameType !== 'duel' ? `<div class="pane center"><h2>PAUSED</h2><p class="sub">${ROSTER[who].name} · ${gameType === 'roam' ? 'Free Roam' : 'Kaiju Attack'}</p>
+    ${btn('Resume', 'resume', 'go')}${btn('Change fighter', 'change')}${gameType === 'roam' ? btn('Rebuild city', 'rebuild') : btn('Restart from wave 1', 'raidAgain')}${btn('Options', 'options')}${btn('Main menu', 'main')}</div>` : pvp ? `<div class="pane center"><h2>ONLINE MATCH</h2><p class="sub">${ROSTER[who].name} vs ${ROSTER[foe].name} · ${pvp.mine} - ${pvp.theirs} · ping ${pvp.ping} ms · the match keeps running</p>
     ${btn('Back to the fight', 'resume', 'go')}${pvp.bo5 ? `<p class="sub">Best of 5 · your upgrades: ${perkNames(who, pvp.perks)}</p>` : btn('Change fighter', 'swap')}${btn('Options', 'options')}${btn('Leave match', 'main')}</div>` : `<div class="pane center"><h2>PAUSED</h2><p class="sub">${ROSTER[who].name} vs ${foeName()}${notice ? ' · ' + notice : ''}</p>
     ${btn('Resume', 'resume', 'go')}${btn('Change fighter / rival', 'change')}${btn('Save game', 'save')}${btn('Rematch (rival returns in front of you)', 'rematch')}${btn('Rebuild city', 'rebuild')}${btn('Options', 'options')}${btn('Main menu', 'main')}</div>`,
   options() {
@@ -6084,13 +6572,19 @@ function resume() {
   initAudio(); capture();
 }
 function toMain() {
-  mode = 'menu'; notice = '';
-  if (pvp || link) { netClose(); applySettings(); }
+  mode = 'menu'; notice = ''; gameType = 'duel'; raid.phase = 'off'; raid.mobs = []; raid.globs = [];
+  if (net() || link) { netClose(); applySettings(); }
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   resetWorld(); show('main');
 }
+function startSolo(type, a) {
+  gameType = type; setMatch(a, 'beast');
+  if (type === 'kaiju') startRaid();
+  resume();
+  say(type === 'roam' ? 'FREE ROAM' : 'KAIJU ATTACK', 2.2);
+}
 function startMatch(a, b) {
-  setMatch(a, b); startTruce(false); resume();
+  gameType = 'duel'; setMatch(a, b); startTruce(false); resume();
   say(ROSTER[who].name + '  vs  ' + foeName(), 2.4);
 }
 
@@ -6105,7 +6599,7 @@ function saveGame() {
 function loadGame() {
   const d = store.get(SAVE_KEY);
   if (!d || d.v !== 1 || !ROSTER[d.who] || !ROSTER[d.foe]) return false;
-  setMatch(d.who, d.foe);
+  gameType = 'duel'; setMatch(d.who, d.foe);
   for (const [i, runs] of d.city) {
     const b = buildings[i];
     if (!b) continue;
@@ -6133,15 +6627,19 @@ function trySecret(id) {
   if (!settings.secret) { settings.secret = true; applySettings(); sfx(1, 2000, .8); say('NINJABOI UNLOCKED', 2); }
 }
 const ACT = {
-  new() { online = false; pickWho = 'hero'; show('who'); },
-  multi() { online = true; netStatus = ''; show('who'); },
+  new() { online = false; pickType = 'duel'; pickWho = 'hero'; show('who'); },
+  kaiju() { online = false; pickType = 'kaiju'; show('who'); },
+  roam() { online = false; pickType = 'roam'; show('who'); },
+  multi() { online = true; pickType = 'duel'; netStatus = ''; show('who'); },
+  coop() { joinCode = $('code').value; settings.coop = !settings.coop; applySettings(); show('mp'); },
+  raidAgain() { if (coop) { if (!coop.hosting) return; netSend({ t: 'again' }); } raidAgain(); },
   host() { openRoom(true); },
   rounds() { joinCode = $('code').value; settings.bo5 = !settings.bo5; applySettings(); show('mp'); },
   upgrade(id) { pickUpgrade(id); },
   again() { if (!pvp) return; pvp.again = true; netSend({ t: 'again' }); show('result'); upgradesReady(); },
   join() { joinCode = $('code').value; openRoom(false, joinCode); },
   card(id) { trySecret(id); if (screen === 'who') pickWho = id; else if (screen === 'swap') swapPick = id; else pickFoe = id; show(screen); },
-  change() { online = false; pickWho = who; pickFoe = foe; show('who'); },
+  change() { online = false; pickType = gameType; pickWho = who; if (foe !== 'beast') pickFoe = foe; show('who'); },
   swap() { swapPick = who; show('swap'); },
   doSwap() {
     if (!pvp) return show('main');
@@ -6149,7 +6647,7 @@ const ACT = {
     resume();
   },
   toFoe() { if (online) return show('mp'); if (pickFoe === pickWho) pickFoe = Object.keys(ROSTER).find(k => k !== pickWho); show('foe'); },
-  start() { startMatch(pickWho, pickFoe); },
+  start() { pickType === 'duel' ? startMatch(pickWho, pickFoe) : startSolo(pickType, pickWho); },
   load() { if (loadGame()) resume(); else { notice = 'That save could not be read.'; show('main'); } },
   options() { optionsFrom = screen; show('options'); },
   exit() { applySettings(); window.close(); show('exit'); },
@@ -6263,14 +6761,17 @@ const bubbles = document.getElementsByClassName('bubble');
 let scoreShown = '';
 function showScore() {
   const dots = n => '●'.repeat(Math.min(n, WINS)) + '○'.repeat(Math.max(0, WINS - n));
-  const html = !pvp ? '' : pvp.bo5 ? `YOU<b>${dots(pvp.mine)}</b>|<em>${dots(pvp.theirs)}</em>THEM` : `YOU<b>${pvp.mine}</b>-<em>${pvp.theirs}</em>THEM`;
+  const html = coop ? (coop.state ? `ALLY ${ROSTER[coop.kind].name}<b>${coop.ally.down ? 'DOWN' : Math.ceil(num(coop.state.s.hp, 0, 100, 100)) + '%'}</b>` : 'WAITING FOR YOUR ALLY') : !pvp ? '' : pvp.bo5 ? `YOU<b>${dots(pvp.mine)}</b>|<em>${dots(pvp.theirs)}</em>THEM` : `YOU<b>${pvp.mine}</b>-<em>${pvp.theirs}</em>THEM`;
   if (html === scoreShown) return;
   scoreShown = html; $('score').innerHTML = html; $('score').style.display = html ? 'block' : 'none';
 }
 let winnerShown = '';
 function showWinner() {
   let html = '';
-  if (truce.over && truce.t > 0 && !pvp?.stage && (P.death || E.death)) {
+  if (gameType === 'kaiju') {
+    if (raid.phase === 'won' || raid.phase === 'lost') html = raid.phase === 'won' ? 'KAIJU DEFEATED!' : 'THE CITY HAS FALLEN';
+    else if (P.death && coop) html = `YOU ARE DOWN<small>back in ${Math.max(0, Math.ceil(raid.down))}</small>`;
+  } else if (truce.over && truce.t > 0 && !pvp?.stage && (P.death || E.death)) {
     const t = pvp || tally;
     const title = P.death && E.death ? 'DOUBLE KNOCKOUT' : (E.death ? ROSTER[who].name + (who === foe ? ' (YOU)' : '') : ROSTER[foe].name + (who === foe ? ' (RIVAL)' : '')) + ' WON!';
     html = `${title}<small>YOU ${t.mine} - ${t.theirs} RIVAL</small><small>${pvp?.bo5 ? '' : 'next round in ' + Math.ceil(truce.t)}</small>`;
@@ -6278,6 +6779,15 @@ function showWinner() {
   if (html === winnerShown) return;
   winnerShown = html; $('winner').innerHTML = html; $('winner').style.display = html ? 'block' : 'none';
   $('pop').style.visibility = html ? 'hidden' : '';                     // the banner says it all
+}
+function duelHud() {
+  const away = Math.hypot(E.x - P.x, E.z - P.z);
+  $('boss').style.display = E.dead ? 'none' : 'block';
+  const tone = foe === who || foe === 'hero' ? '#3fa0ff' : foe === 'brute' ? '#d8523a' : foe === 'halo' ? '#f2c53d' : foe === 'slash' ? '#e0305a' : foe === 'shoot' ? '#14b8a6' : foe === 'civ' ? '#c9c9c9' : foe === 'ninja' ? '#2bb8b0' : '#ff5a1f';
+  $('boss').style.color = '#ffe0d0';
+  $('boss').children[1].firstChild.style.background = tone;
+  $('boss').children[0].textContent = (pvp ? 'OPPONENT · ' + ROSTER[foe].name + ' · ' + pvp.mine + '-' + pvp.theirs + ' · ' + pvp.ping + ' ms' : foeName()) + (E.awake ? '' : ' (waiting)') + '  ·  ' + away.toFixed(0) + ' m';
+  $('boss').children[1].firstChild.style.width = E.hp / E.max * 100 + '%';
 }
 function frame(now) {
   if (cap60) {
@@ -6287,7 +6797,7 @@ function frame(now) {
   const dt = Math.min(.05, Math.max(0, (now - last) / 1000));
   last = now; acc += (hitStop > 0 ? .12 : 1) * dt * timeScale; hitStop -= dt;   // brief freeze sells heavy hits
   time += dt * timeScale; frames++; statT += dt;
-  const playing = pvp ? mode !== 'menu' : mode === 'play' && locked();
+  const playing = net() ? mode !== 'menu' : mode === 'play' && locked();
   fighting = playing;
   if (playing) {
     while (acc >= STEP) { step(STEP); acc -= STEP; }
@@ -6303,7 +6813,8 @@ function frame(now) {
   $('style').firstChild.style.width = P.style + '%';
   showScore(); showWinner();
   bubble(bubbles[0], P.yell, P.x, P.y + (P.drive ? 2.5 : 2.3), P.z);
-  bubble(bubbles[1], E.dead ? null : pvp ? pvp.state?.s?.yell : E.yell, E.x, E.y + (E.drive || pvp?.state?.s?.drive ? 2.5 : 2.3), E.z);
+  if (coop) bubble(bubbles[1], coop.state?.s?.yell, coop.ally.x, coop.ally.y + (coop.state?.s?.drive ? 2.5 : 2.3), coop.ally.z);
+  else bubble(bubbles[1], E.dead ? null : pvp ? pvp.state?.s?.yell : E.yell, E.x, E.y + (E.drive || pvp?.state?.s?.drive ? 2.5 : 2.3), E.z);
   $('meter').style.display = who === 'halo' || who === 'cinder' ? '' : 'none';
   $('meter').firstChild.style.width = (who === 'halo' ? P.sun : P.empower > 0 ? 100 : P.heat) + '%';
   $('meter').firstChild.style.background = who === 'halo' ? (P.sun < 25 ? '#c96a20' : '#ffd23a') : P.empower > 0 ? '#fff0b0' : '#ff5a1f';
@@ -6311,13 +6822,7 @@ function frame(now) {
   $('style').lastChild.textContent = (who === 'shoot' ? (P.gun ? 'SHOTGUN · ' : 'RIFLE · ') + (P.reload > 0 ? 'RELOADING · ' : 'AMMO ' + P.ammo + ' · ') : '') + (P.style >= 100 ? 'ULT READY · PRESS ' + bound('KeyQ').toUpperCase() : 'ULT ' + Math.floor(P.style) + '%');
   $('pop').textContent = popup.t > 0 ? popup.text : '';
   $('pop').className = popup.gold ? 'gold' : '';
-  const away = Math.hypot(E.x - P.x, E.z - P.z);
-  $('boss').style.display = E.dead ? 'none' : 'block';
-  const tone = foe === who || foe === 'hero' ? '#3fa0ff' : foe === 'brute' ? '#d8523a' : foe === 'halo' ? '#f2c53d' : foe === 'slash' ? '#e0305a' : foe === 'shoot' ? '#14b8a6' : foe === 'civ' ? '#c9c9c9' : foe === 'ninja' ? '#2bb8b0' : '#ff5a1f';
-  $('boss').style.color = '#ffe0d0';
-  $('boss').children[1].firstChild.style.background = tone;
-  $('boss').children[0].textContent = (pvp ? 'OPPONENT · ' + ROSTER[foe].name + ' · ' + pvp.mine + '-' + pvp.theirs + ' · ' + pvp.ping + ' ms' : foeName()) + (E.awake ? '' : ' (waiting)') + '  ·  ' + away.toFixed(0) + ' m';
-  $('boss').children[1].firstChild.style.width = E.hp / E.max * 100 + '%';
+  if (gameType === 'duel') duelHud(); else raidHud();
   $('hp').firstChild.style.width = Math.max(0, P.hp) + '%';
   $('cross').className = P.scope ? 'scoped' : '';
   $('blind').style.opacity = clamp(P.blindT, 0, 1) * .96;
@@ -6346,7 +6851,7 @@ window.game = {
   chooseFighter(name) { setMatch(name, 'cinder'); }, get dyn() { return dynCount; }, E, get waves() { return waves; }, setFighting(v) { fighting = v; }, startMove, damageEnemy,
   get buildings() { return buildings; },
   sim(seconds) { for (let t = 0; t < seconds; t += STEP) { step(STEP); updateCollapse(STEP); updateLife(STEP); } },
-  updateLife, get cars() { return cars; }, get civs() { return civs; }, get lifeBoxes() { return lifeCount; },
+  startSolo, raid, get coop() { return coop; }, get gameType() { return gameType; }, hurtPlayer, hurtBeast, updateLife, get cars() { return cars; }, get civs() { return civs; }, get lifeBoxes() { return lifeCount; },
 };
 </script>
 </body>
