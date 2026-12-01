@@ -3628,38 +3628,48 @@ function drawBlasts(time) {
   }
 }
 // ── drawing him and his gear ──
-const HATYELLOW = [1, .75, .05], OVERALL = [.12, .24, .52], VEST = [1, .42, .04], TOOLRED = [.72, .08, .07], STEELGREY = [.56, .6, .66], GUNMETAL2 = [.17, .18, .22], SHIELDBLUE = [.25, .7, 1];
+const SUIT = [.07, .09, .14], PANEL = [.86, .89, .94], TECH = [.15, .85, 1], STEELGREY = [.5, .55, .63], GUNMETAL2 = [.14, .16, .21], SHIELDBLUE = [.25, .7, 1], INVSKIN = [.8, .58, .42], INVHAIR = [.1, .07, .06], SILVERED = [.7, .72, .76];
 function drawBuilder(v, time) {
   const m = v.move, hs = Math.hypot(v.vx || 0, v.vz || 0), run = v.grounded && hs > 1.5, planted = m === 'cannon', low = planted ? .35 : 0;
   const yaw = v.yaw, sy = Math.sin(yaw), cy = Math.cos(yaw), flash = v.hurtT > 0, col = c => flash ? [1, .9, .8] : c;
   const at = (side, up, fwd) => [v.x + side * cy + fwd * sy, v.y + up, v.z - side * sy + fwd * cy];
   const box = (side, up, fwd, w, h, d, c, mat = 0, pitch = 0) => { const p = at(side, up, fwd); push(p[0], p[1], p[2], mat, w, h, d, yaw, col(c), pitch); };
-  const limb = (a, b, w, h, c) => beamBox(a, b, w, h, col(c));
-  for (const side of [-1, 1]) {                              // short legs, big boots
-    const swing = run ? Math.sin(v.phase) * side * .45 : v.grounded ? planted ? side * .35 : 0 : .25;
-    const hip = at(side * .17, .85 - low, 0), foot = at(side * .2, .14 + (run ? Math.max(0, -side * Math.cos(v.phase)) * .3 : 0), swing);
-    limb(hip, foot, .24, .26, OVERALL); box(side * .2, .12, swing + .08, .28, .22, .42, GUNMETAL2);
+  const limb = (a, b, w, h, c, mat = 0) => beamBox(a, b, w, h, col(c), mat);
+  for (const side of [-1, 1]) {                              // slim legs, lit seams, white boots
+    const swing = run ? Math.sin(v.phase) * side * .5 : v.grounded ? planted ? side * .35 : 0 : .25;
+    const hip = at(side * .15, .98 - low, 0), foot = at(side * .18, .14 + (run ? Math.max(0, -side * Math.cos(v.phase)) * .3 : 0), swing);
+    limb(hip, foot, .2, .22, SUIT); limb(at(side * .27, .95 - low, 0), at(side * .29, .3, swing), .035, .05, TECH, 3);
+    box(side * .18, .12, swing + .07, .24, .24, .4, PANEL);
   }
-  box(0, 1.2 - low, 0, .62, .72, .36, OVERALL);
-  box(0, 1.34 - low, .02, .66, .4, .4, VEST); box(0, 1.34 - low, .23, .12, .4, .02, HATYELLOW, 3);
-  box(0, .9 - low, 0, .68, .14, .42, GUNMETAL2); box(-.26, .84 - low, .24, .14, .24, .1, STEELGREY);       // tool belt
-  box(0, 1.28 - low, -.34, .5, .42, .28, TOOLRED); box(0, 1.54 - low, -.34, .26, .08, .08, STEELGREY);     // the toolbox on his back
-  box(0, 1.78 - low, 0, .38, .38, .38, [.86, .63, .46]);
-  for (const side of [-1, 1]) box(side * .1, 1.82 - low, .2, .07, .06, .02, GUNMETAL2);
-  box(0, 2.01 - low, 0, .5, .18, .5, HATYELLOW); box(0, 2.12 - low, 0, .34, .1, .34, HATYELLOW); box(0, 1.95 - low, .26, .5, .05, .16, HATYELLOW);
+  box(0, 1.34 - low, 0, .5, .74, .3, SUIT); box(0, 1.52 - low, .02, .62, .3, .34, SUIT);                   // tapered torso
+  box(0, 1.5 - low, .2, .3, .22, .04, PANEL); box(0, 1.5 - low, .23, .1, .1, .02, TECH, 3);                // chest plate and core
+  for (const side of [-1, 1]) { box(side * .17, 1.24 - low, .16, .035, .38, .02, TECH, 3); box(side * .38, 1.66 - low, 0, .22, .14, .34, PANEL); }
+  box(0, .98 - low, 0, .52, .1, .33, STEELGREY); box(0, .98 - low, .17, .14, .07, .02, TECH, 3);
+  const hover = Math.sin(time * 3) * .05;                    // the pack hangs just off his back
+  box(0, 1.46 - low + hover, -.38, .34, .4, .14, PANEL); box(0, 1.46 - low + hover, -.46, .12, .2, .02, TECH, 3);
+  for (const side of [-1, 1]) box(side * .34, 1.56 - low - hover, -.4, .16, .32, .08, STEELGREY);
+  box(0, 1.9 - low, 0, .34, .36, .34, INVSKIN);
+  box(0, 1.93 - low, .18, .36, .09, .03, TECH, 3);                                                         // visor
+  box(0, 1.76 - low, .16, .14, .09, .04, INVHAIR);                                                         // trim beard
+  box(0, 2.1 - low, -.02, .38, .12, .38, INVHAIR); box(.05, 2.18 - low, .08, .26, .09, .22, INVHAIR);       // swept-up hair
+  box(0, 1.95 - low, -.18, .36, .24, .06, INVHAIR);
+  for (const side of [-1, 1]) box(side * .185, 1.98 - low, -.03, .02, .18, .22, SILVERED);
   const swing = m === 'wrench' ? clamp((v.t || 0) / .24, 0, 1) : 0;
   for (const side of [-1, 1]) {
-    const top = at(side * .4, 1.5 - low, 0);
-    let hand = planted ? at(side * .38, 1.5 - low, .6) : side > 0 ? at(-.42, 1.22 - low, .45) : at(.44, .95 - low, run ? -Math.sin(v.phase) * .3 : .08);
-    if (side < 0 && m === 'wrench') hand = at(.5 - swing * .8, 2.1 - swing * 1.1, .35 + Math.sin(swing * 3.14) * .55);
-    limb(top, hand, .17, .17, side > 0 ? VEST : OVERALL); push(...hand, 0, .18, .18, .18, yaw, col(GUNMETAL2));
-    if (side < 0 && m === 'wrench') {                        // the big spanner
-      const tip = at(.55 - swing * 1.5, 2.8 - swing * 2.2, .5 + Math.sin(swing * 3.14) * 1.1);
-      limb(hand, tip, .1, .1, STEELGREY); push(...tip, 0, .34, .34, .16, yaw, col(STEELGREY));
-      push(...tip, 0, .14, .14, .2, yaw, col(GUNMETAL2));
+    const top = at(side * .38, 1.62 - low, 0);
+    let hand = planted ? at(side * .38, 1.55 - low, .6) : side > 0 ? at(-.4, 1.34 - low, .52) : at(.42, 1.02 - low, run ? -Math.sin(v.phase) * .3 : .08);
+    if (side < 0 && m === 'wrench') hand = at(.5 - swing * .8, 2.15 - swing * 1.1, .35 + Math.sin(swing * 3.14) * .55);
+    const elbow = top.map((p, i) => p + (hand[i] - p) * .55);
+    limb(top, elbow, .15, .15, SUIT); limb(elbow, hand, .19, .19, PANEL); push(...hand, 3, .13, .13, .13, yaw, col(TECH));   // gauntlets
+    if (side < 0 && m === 'wrench') {                        // a spanner made of light
+      const tip = at(.55 - swing * 1.5, 2.85 - swing * 2.2, .5 + Math.sin(swing * 3.14) * 1.1);
+      limb(hand, tip, .09, .09, TECH, 3); push(...tip, 3, .38, .38, .1, yaw, col(TECH)); push(...tip, 0, .18, .18, .14, yaw, col(SUIT));
     }
   }
-  if (!planted) { box(-.42, 1.26 - low, .66, .18, .24, .46, HATYELLOW); box(-.42, 1.28 - low, .98, .08, .08, .24, STEELGREY); box(-.42, 1.08 - low, .6, .1, .2, .12, GUNMETAL2); return; }
+  if (!planted) {                                            // pulse pistol
+    box(-.4, 1.37 - low, .72, .14, .18, .4, PANEL); box(-.4, 1.39 - low, 1.0, .08, .08, .2, TECH, 3); box(-.4, 1.22 - low, .64, .09, .18, .11, GUNMETAL2);
+    return;
+  }
   // the cannon assembles itself piece by piece
   const k = clamp((v.t || 0) / CANNON_BUILD, 0, 1), aimed = v.tilt || 0, tilt = Math.max(aimed, -.45), cp = Math.cos(tilt);
   const drop = i => (1 - clamp(k * 6 - i, 0, 1)) * 8;        // each part flies in from above
@@ -3667,15 +3677,15 @@ function drawBuilder(v, time) {
   for (const side of [-1, 1]) {
     part(0, at(side * .5, .25, -.2), at(side * 2.1, .12, -1.5), .4, .3, GUNMETAL2);
     part(0, at(side * .5, .25, .4), at(side * 2.1, .12, 1.7), .4, .3, GUNMETAL2);
-    part(1, at(side * .85, .3, .1), at(side * .75, 2.3, .3), .35, .8, TOOLRED);
+    part(1, at(side * .85, .3, .1), at(side * .75, 2.3, .3), .35, .8, PANEL);
   }
   const barrel = d => at(0, 2.45 + Math.sin(tilt) * d, .3 + cp * d);
   part(2, barrel(-1), barrel(1.4), 1.2, 1.1, GUNMETAL2);
-  part(3, barrel(1.4), barrel(3.8), .8, .8, STEELGREY);
-  for (const d of [1.5, 2.6, 3.7]) part(4, barrel(d), barrel(d + .22), 1.05, 1.05, HATYELLOW);
-  part(5, barrel(-1.3), barrel(-1), .8, .8, VEST, 3);
+  part(3, barrel(1.4), barrel(3.8), .8, .8, PANEL);
+  for (const d of [1.5, 2.6, 3.7]) part(4, barrel(d), barrel(d + .22), 1.05, 1.05, TECH, 3);
+  part(5, barrel(-1.3), barrel(-1), .8, .8, TECH, 3);
   if (k < 1) return;
-  push(...barrel(4.15), 3, .7 + Math.sin(time * 12) * .2, .7, .7, time * 5, VEST, time * 7);
+  push(...barrel(4.15), 3, .7 + Math.sin(time * 12) * .2, .7, .7, time * 5, TECH, time * 7);
   for (let d = 7; d < 60; d += 3) {                           // where the shell is going
     const p = at(0, 2.45 + Math.sin(aimed) * d, .3 + Math.cos(aimed) * d);
     if (p[1] > v.y - 40 && p[1] > .2) push(p[0], p[1], p[2], 3, .22, .22, 1.1, yaw, [1, .25, .15], -aimed);
@@ -3686,16 +3696,17 @@ function drawGear(turrets, mines, dome, overclocked, time) {
     if (!t || !Number.isFinite(t.x)) continue;
     const s = Math.sin(t.yaw), c = Math.cos(t.yaw), hot = overclocked || t.boost > 0;
     for (let i = 0; i < 3; i++) { const a = t.yaw + i * 2.094; beamBox([t.x, t.y + 1, t.z], [t.x + Math.sin(a) * .8, t.y, t.z + Math.cos(a) * .8], .16, .16, GUNMETAL2); }
-    push(t.x, t.y + 1.45, t.z, 0, .8, .62, .95, t.yaw, HATYELLOW);
-    push(t.x - s * .2, t.y + 1.86, t.z - c * .2, 3, .22, .18, .22, time * (hot ? 14 : 3), hot ? [1, .2, .1] : [.3, 1, .4]);
-    for (const side of [-.2, .2]) push(t.x + s * .8 + c * side, t.y + 1.45, t.z + c * .8 - s * side, hot ? 3 : 0, .14, .14, .75, t.yaw, hot ? VEST : STEELGREY);
+    push(t.x, t.y + 1.45, t.z, 0, .8, .62, .95, t.yaw, PANEL);
+    push(t.x, t.y + 1.45, t.z, 3, .84, .09, .99, t.yaw, hot ? [1, .4, .1] : TECH);
+    push(t.x - s * .2, t.y + 1.86, t.z - c * .2, 3, .22, .18, .22, time * (hot ? 14 : 3), hot ? [1, .2, .1] : TECH);
+    for (const side of [-.2, .2]) push(t.x + s * .8 + c * side, t.y + 1.45, t.z + c * .8 - s * side, hot ? 3 : 0, .14, .14, .75, t.yaw, hot ? [1, .5, .1] : STEELGREY);
     push(t.x, t.y + 2.2, t.z, 3, 1.1 * clamp(t.hp / TURRET_HP, 0, 1), .1, .08, cam.yaw, [.4, 1, .45]);
-    if (t.flash > 0 && Array.isArray(t.to)) beamBox([t.x + s * 1.2, t.y + 1.45, t.z + c * 1.2], t.to, .12, .12, [1, .85, .3], 3);
+    if (t.flash > 0 && Array.isArray(t.to)) beamBox([t.x + s * 1.2, t.y + 1.45, t.z + c * 1.2], t.to, .12, .12, TECH, 3);
   }
   for (const n of (mines || []).slice(0, MINES)) {
     if (!n || !Number.isFinite(n.x)) continue;
-    push(n.x, n.y + .14, n.z, 0, .95, .26, .95, .78, GUNMETAL2); push(n.x, n.y + .14, n.z, 0, .95, .24, .95, 0, TOOLRED);
-    push(n.x, n.y + .34, n.z, 3, .22, .16, .22, 0, n.arm > 0 ? STEELGREY : Math.sin(time * 9) > 0 ? [1, .12, .2] : VEST);
+    push(n.x, n.y + .14, n.z, 0, .95, .26, .95, .78, GUNMETAL2); push(n.x, n.y + .14, n.z, 0, .95, .24, .95, 0, PANEL);
+    push(n.x, n.y + .34, n.z, 3, .22, .16, .22, 0, n.arm > 0 ? STEELGREY : Math.sin(time * 9) > 0 ? [1, .12, .2] : TECH);
   }
   if (!dome || !Number.isFinite(dome.x)) return;
   const weak = clamp(dome.hp / DOME_HP, .15, 1);
@@ -3860,9 +3871,9 @@ const ROSTER = {
       ['KeyF', 'Vortex Orb', 'Spin up a ball of wind and drive it into them'], ['KeyG', 'Shuriken fan', 'Five blades in a spread'],
       ['KeyT', 'Shadow Clone', 'Up to two copies that chase your rival. Frail and weak'], ['KeyZ', 'Smoke Step', 'Vanish and come out behind them'],
       ['KeyQ', 'Tempest Star', 'Ultimate: a giant wind shuriken that bursts into a storm of blades']] },
-  build: { name: 'BUILDBOI', role: 'Field engineer · Kaiju mode only', raidOnly: true, stats: [3, 3, 4, 3], speed: 1, jump: 1, armor: .8, power: 1.5, hp: 1100, netHp: 1100, size: .85, deal: 1.2, camH: 3, camD: 7.5, tempo: 1,
-    desc: 'Brought his whole toolbox. Also a cannon.',
-    moves: [['mouse0', 'Rivet Gun', 'Hold to fire'], ['mouse2', 'Wrench', 'A heavy swing. Hit your own turret or shield to repair it; a repaired turret fires faster for a moment'],
+  build: { name: 'BUILDBOI', role: 'Tech genius · Kaiju mode only', raidOnly: true, stats: [3, 3, 4, 3], speed: 1, jump: 1, armor: .8, power: 1.5, hp: 1100, netHp: 1100, size: .85, deal: 1.2, camH: 3, camD: 7.5, tempo: 1,
+    desc: 'Smartest guy in the room. Ask him, he will tell you. Built the cannon himself.',
+    moves: [['mouse0', 'Pulse Pistol', 'Hold to fire'], ['mouse2', 'Hard-light Wrench', 'A heavy swing. Hit your own turret or shield to repair it; a repaired turret fires faster for a moment'],
       ['KeyF', 'Turret', 'Shoots the nearest monster. Two at most: a third replaces the oldest. Monsters can wreck them'],
       ['KeyG', 'Shield Generator', 'A dome that stops spit and atom breath for anyone inside until it breaks'],
       ['KeyZ', 'Mine', 'Goes off under a monster. You carry three; one comes back every 8 s'],
@@ -6806,12 +6817,12 @@ const btn = (label, act, extra = '') => `<button class="wide ${extra}" data-act=
 function selectScreen(which) {
   const solo = which === 'who' && !online && pickType !== 'duel';
   const pick = which === 'who' ? pickWho : which === 'swap' ? swapPick : pickFoe, r = ROSTER[pick];
-  const cards = Object.keys(ROSTER).filter(k => (!ROSTER[k].secret || settings.secret) && (!ROSTER[k].raidOnly || which === 'who' && (online || pickType === 'kaiju'))).map(k => `<button class="card ${k === pick ? 'sel' : ''}" data-act="card" data-id="${k}"><img alt="" src="${thumbs[k] || ''}">${ROSTER[k].name}</button>`).join('');
+  const cards = Object.keys(ROSTER).filter(k => (!ROSTER[k].secret || settings.secret) && (!ROSTER[k].raidOnly || which === 'who' && (online ? settings.coop : pickType === 'kaiju'))).map(k => `<button class="card ${k === pick ? 'sel' : ''}" data-act="card" data-id="${k}"><img alt="" src="${thumbs[k] || ''}">${ROSTER[k].name}</button>`).join('');
   const stats = ['Power', 'Speed', 'Reach', 'Toughness'].map((n, i) => `<div class="stat"><span>${n}</span>${[1, 2, 3, 4, 5].map(v => `<i class="${v <= r.stats[i] ? 'on' : ''}"></i>`).join('')}</div>`).join('');
   const moves = r.moves.map(([a, name, what]) => `<div class="mv"><b>${bound(a)}</b><div>${name}<small>${what}</small></div></div>`).join('');
   return `<div class="pane left"><h2>${which === 'foe' ? 'CHOOSE YOUR RIVAL' : 'CHOOSE YOUR FIGHTER'}</h2>
     <p class="sub">${which === 'swap' ? 'The round restarts for both of you. The score stays.' : solo ? (pickType === 'roam' ? 'Free Roam: the city is yours, with no enemies.' : 'Kaiju Attack: survive three waves, then bring down BIG BOI.') : which === 'who' ? 'Step 1 of 2' : 'Step 2 of 2 · you are ' + ROSTER[pickWho].name + (pick === pickWho ? ' · mirror match' : '')}</p>
-    <div class="grid">${cards}</div>${solo ? btn('Start ▸', 'start', 'go') : which === 'swap' ? btn('Switch fighter ▸', 'doSwap', 'go') : btn(which === 'who' ? (online ? 'Go online ▸' : 'Confirm fighter ▸') : 'Start match ▸', which === 'who' ? 'toFoe' : 'start', 'go')}${btn('◂ Back', 'back')}</div>
+    ${online && which === 'who' ? `<div class="row"><span>Mode</span><button data-act="coop">${settings.coop ? 'Kaiju co-op' : '1v1 duel'}</button></div>` : ''}<div class="grid">${cards}</div>${solo ? btn('Start ▸', 'start', 'go') : which === 'swap' ? btn('Switch fighter ▸', 'doSwap', 'go') : btn(which === 'who' ? (online ? 'Go online ▸' : 'Confirm fighter ▸') : 'Start match ▸', which === 'who' ? 'toFoe' : 'start', 'go')}${btn('◂ Back', 'back')}</div>
     <div class="pane right"><h2>${r.name}</h2><p class="sub">${r.role}</p><p>${r.desc}</p>${stats}<h2 style="margin-top:16px">MOVES</h2>${moves}</div>`;
 }
 let online = false, swapPick = 'hero', pickType = 'duel';
@@ -6966,8 +6977,12 @@ const ACT = {
   new() { online = false; pickType = 'duel'; pickWho = 'hero'; show('who'); },
   kaiju() { online = false; pickType = 'kaiju'; show('who'); },
   roam() { online = false; pickType = 'roam'; if (ROSTER[pickWho].raidOnly) pickWho = 'hero'; show('who'); },
-  multi() { online = true; pickType = 'duel'; netStatus = ''; show('who'); },
-  coop() { joinCode = $('code').value; settings.coop = !settings.coop; applySettings(); show('mp'); },
+  multi() { online = true; pickType = 'duel'; if (ROSTER[pickWho].raidOnly && !settings.coop) pickWho = 'hero'; netStatus = ''; show('who'); },
+  coop() {
+    joinCode = $('code')?.value ?? joinCode; settings.coop = !settings.coop; applySettings();
+    if (!settings.coop && screen === 'who' && ROSTER[pickWho].raidOnly) pickWho = 'hero';
+    show(screen);
+  },
   raidAgain() { if (coop) { if (!coop.hosting) return; netSend({ t: 'again' }); } raidAgain(); },
   host() { openRoom(true); },
   rounds() { joinCode = $('code').value; settings.bo5 = !settings.bo5; applySettings(); show('mp'); },
