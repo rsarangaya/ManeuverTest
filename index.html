@@ -1553,7 +1553,7 @@ const AUTO_DMG = 9, AUTO_GAP = .11, AUTO_MAG = 36;      // in Kaiju mode only, h
 // the railgun: her ultimate. Superspeed while it is out, and two lasers that go straight through anything.
 // RAIL_WIDTH is the laser's radius: 10 m across
 const RAIL_DMG = 120, RAIL_TIME = 10, RAIL_WIDTH = 5, RAIL_REACH = 160, RAIL_GAP = .35, RAIL_FLASH = .3, RAIL_RUSH = 1.7;
-const GUNFIRE = new Set(['shot', 'pellet', 'net', 'flash', 'ric', 'ball']);
+const GUNFIRE = new Set(['shot', 'pellet', 'net', 'flash', 'ric', 'ball', 'pulse']);
 // a shot in flight; waves already travel, draw and cross the network
 function fire(from, d, kind, speed, life, extra = {}) {
   waves.push({ p: from.slice(), v: d.map(v => v * speed), yaw: Math.atan2(d[0], d[2]), kind, life, age: 0, cd: 0, mine: true, hit: false, ...extra });
@@ -1711,7 +1711,7 @@ function whiteout(t) { P.blindT = t; say('BLINDED', .9); }
 const HEAD = { ninja: 1.95, civ: 1.66, hero: 1.95, cinder: 2.8, brute: 2.9, halo: 1.85, slash: 2.2, shoot: 2.18 };
 // does the line of this round pass through the rival's head?
 function headshot(w, dir) {
-  if (w.kind !== 'shot' && w.kind !== 'ric') return false;
+  if (w.kind !== 'shot' && w.kind !== 'ric' && w.kind !== 'pulse') return false;
   const ahead = foe === 'brute' ? 1.5 : 0;                // on all fours, it sticks out in front
   const h = [E.x + Math.sin(E.yaw) * ahead - w.p[0], E.y + HEAD[foe] - w.p[1], E.z + Math.cos(E.yaw) * ahead - w.p[2]], t = dot(h, dir);
   return t > -1 && t < 4 && Math.hypot(h[0] - dir[0] * t, h[1] - dir[1] * t, h[2] - dir[2] * t) < .25 + .18 * ROSTER[foe].size;
@@ -3189,7 +3189,7 @@ function stepRaid(dt) {
     }
     if ((raid.phase === 'wait' || raid.phase === 'fight') && live.length === 0) raid.phase = 'lost';
   }
-  if (who === 'build') stepBuild(dt);
+  if (who === 'build') { fxLog = coop?.fx ?? null; stepBuild(dt); fxLog = null; }
   stepRaider(dt);
 }
 const waveCall = () => { say(WAVES[raid.wave]?.kaiju ? '⚠ ' + BEASTS.kaiju.name + ' IS HERE ⚠' : 'WAVE ' + (raid.wave + 1), 2.2); sfx(1, 500, .8); };
@@ -3452,7 +3452,7 @@ function buildActions(look) {
     P.cool = RIVET_GAP;
     const from = [P.x - Math.cos(cam.yaw) * .4 + Math.sin(cam.yaw) * .9, P.y + 1.35, P.z + Math.sin(cam.yaw) * .4 + Math.cos(cam.yaw) * .9];
     const to = aimPoint(140).p, d = sub(to, from), l = Math.hypot(...d) || 1;
-    fire(from, d.map(v => v / l), 'shot', BULLET, .75, { dmg: RIVET_DMG });
+    fire(from, d.map(v => v / l), 'pulse', BULLET, .75, { dmg: RIVET_DMG });
     P.yaw = cam.yaw; P.punch = .2; sfx(.35, 1900, .06);
   }
   if (pressed.has('mouse2') && free) { startCm('wrench', { done: false }); P.yaw = cam.yaw; sfx(.4, 700, .15); }
@@ -3555,7 +3555,14 @@ function stepBuild(dt) {
     if ((n.arm -= dt) > 0 || !live.some(m => !m.dead && Math.hypot(m.x - n.x, m.z - n.z) < m.r + 1.5 && m.y - n.y < 3)) continue;
     P.mines.splice(i, 1);
     for (const m of live) if (Math.hypot(m.x - n.x, m.z - n.z) < m.r + MINE_R && m.y - n.y < MINE_R) hurtBeast(m, MINE_DMG);
-    wreck(n.x, n.y + 1, n.z, 4, 24); erupt(n.x, n.y, n.z, MINE_R * .7, FIRE); dust(n.x, n.y, n.z, 40, 22); jolt(.8, .05); sfx(1, 300, .7);
+    wreck(n.x, n.y + 1, n.z, 4, 24); techBurst(n.x, n.y + .5, n.z, 70, 26); dust(n.x, n.y, n.z, 40, 22); jolt(.8, .05); sfx(1, 300, .7);
+  }
+}
+// his blasts burn blue-white
+function techBurst(x, y, z, n, speed) {
+  for (let i = 0; i < n; i++) {
+    const a = rr(0, 6.283), up = rr(0, 1), flat = Math.sqrt(1 - up * up), v = rr(.35, 1) * speed;
+    debris(x, y, z, rr(.2, .7), i % 3 ? TECH : GLINT, Math.sin(a) * flat * v, up * v, Math.cos(a) * flat * v, rr(.4, 1.4));
   }
 }
 // ── the Siege Cannon ──
@@ -3597,7 +3604,7 @@ function explode(x, y, z) {
   quietly(() => {
     for (let i = 0; i < 220; i++) {
       const a = rr(0, 6.283), up = rr(-.2, 1), flat = Math.sqrt(1 - up * up), v = rr(25, 70);
-      debris(x, y + 1, z, rr(.25, .9), i % 3 ? [1, rr(.35, .8), .08] : [.16, .13, .12], Math.sin(a) * flat * v, up * v, Math.cos(a) * flat * v, rr(.6, 2));
+      debris(x, y + 1, z, rr(.25, .9), i % 3 ? [.1, rr(.55, .95), 1] : PANEL, Math.sin(a) * flat * v, up * v, Math.cos(a) * flat * v, rr(.6, 2));
     }
   });
   jolt(3 * clamp(1.5 - Math.hypot(P.x - x, P.y - y, P.z - z) / 120, .3, 1), .16); sfx(1, 120, 2);
@@ -3607,28 +3614,28 @@ function drawBlasts(time) {
     const t = clock - b.at;
     if (t < 0 || t > BLAST_TIME) continue;
     const k = t / BLAST_TIME, grow = 1 - (1 - Math.min(1, t / .45)) ** 3, r = b.r * grow;
-    if (t < .18) { const c = 12 * (1 - t / .18) + 3; push(b.x, b.y + 1, b.z, 3, c, c, c, time * 9, [1, 1, .9], time * 7); }
+    if (t < .18) { const c = 12 * (1 - t / .18) + 3; push(b.x, b.y + 1, b.z, 3, c, c, c, time * 9, GLINT, time * 7); }
     if (t < .9) {                                            // the fireball, thinning as it swells
       const thin = 1 - t / .9;
       for (let i = 0; i < 130; i++) {
         const up = 1 - 2 * (i + .5) / 130, flat = Math.sqrt(1 - up * up), a = i * 2.39996 + t * 2, q = r * (i % 4 ? 1 : .6), y = b.y + up * q, size = 4.2 * thin + .3;
-        if (y > 0) push(b.x + Math.sin(a) * flat * q, y, b.z + Math.cos(a) * flat * q, 3, size, size, size, a, i % 4 === 0 ? [1, .95, .6] : i % 2 ? [1, .5, .06] : [.95, .2, .03], a * 2);
+        if (y > 0) push(b.x + Math.sin(a) * flat * q, y, b.z + Math.cos(a) * flat * q, 3, size, size, size, a, i % 4 === 0 ? GLINT : i % 2 ? TECH : DEEPTECH, a * 2);
       }
     }
     const wide = 6 + 44 * Math.min(1, t / .8), floor = Math.max(.3, Math.min(b.y, 2));
     if (t < .8) for (let i = 0; i < 56; i++) {               // shock ring
       const a = i / 56 * 6.283;
-      push(b.x + Math.sin(a) * wide, floor, b.z + Math.cos(a) * wide, 3, wide * .11, 1.4 * (1 - t / .8), .8, a, [1, .8, .4]);
+      push(b.x + Math.sin(a) * wide, floor, b.z + Math.cos(a) * wide, 3, wide * .11, 1.4 * (1 - t / .8), .8, a, [.6, .9, 1]);
     }
     for (let i = 0; i < 26; i++) {                           // smoke column with a spreading head
       const h = i / 25, a = i * 2.4 + t, head = i > 17, out = head ? 5 + 9 * k : 1.5, size = (head ? 6.5 : 4) * (1 - k * k) * grow;
       if (size > .1) push(b.x + Math.sin(a) * out, b.y + (head ? 1 : h) * (8 + 26 * k) + (head ? Math.sin(a * 3) * 2 : 0), b.z + Math.cos(a) * out, k < .25 ? 3 : 0, size, size, size, a,
-        k < .25 ? [1, .55 - k, .1] : [.2, .17, .16], a * .6);
+        k < .25 ? [.15, .8 - k, 1] : [.14, .17, .22], a * .6);
     }
   }
 }
 // ── drawing him and his gear ──
-const SUIT = [.07, .09, .14], PANEL = [.86, .89, .94], TECH = [.15, .85, 1], STEELGREY = [.5, .55, .63], GUNMETAL2 = [.14, .16, .21], SHIELDBLUE = [.25, .7, 1], INVSKIN = [.8, .58, .42], INVHAIR = [.1, .07, .06], SILVERED = [.7, .72, .76];
+const SUIT = [.07, .09, .14], PANEL = [.86, .89, .94], TECH = [.15, .85, 1], STEELGREY = [.5, .55, .63], GUNMETAL2 = [.14, .16, .21], GLINT = [.9, 1, 1], DEEPTECH = [.08, .38, .95], INVSKIN = [.8, .58, .42], INVHAIR = [.1, .07, .06], SILVERED = [.7, .72, .76];
 function drawBuilder(v, time) {
   const m = v.move, hs = Math.hypot(v.vx || 0, v.vz || 0), run = v.grounded && hs > 1.5, planted = m === 'cannon', low = planted ? .35 : 0;
   const yaw = v.yaw, sy = Math.sin(yaw), cy = Math.cos(yaw), flash = v.hurtT > 0, col = c => flash ? [1, .9, .8] : c;
@@ -3688,7 +3695,7 @@ function drawBuilder(v, time) {
   push(...barrel(4.15), 3, .7 + Math.sin(time * 12) * .2, .7, .7, time * 5, TECH, time * 7);
   for (let d = 7; d < 60; d += 3) {                           // where the shell is going
     const p = at(0, 2.45 + Math.sin(aimed) * d, .3 + Math.cos(aimed) * d);
-    if (p[1] > v.y - 40 && p[1] > .2) push(p[0], p[1], p[2], 3, .22, .22, 1.1, yaw, [1, .25, .15], -aimed);
+    if (p[1] > v.y - 40 && p[1] > .2) push(p[0], p[1], p[2], 3, .22, .22, 1.1, yaw, TECH, -aimed);
   }
 }
 function drawGear(turrets, mines, dome, overclocked, time) {
@@ -3697,26 +3704,26 @@ function drawGear(turrets, mines, dome, overclocked, time) {
     const s = Math.sin(t.yaw), c = Math.cos(t.yaw), hot = overclocked || t.boost > 0;
     for (let i = 0; i < 3; i++) { const a = t.yaw + i * 2.094; beamBox([t.x, t.y + 1, t.z], [t.x + Math.sin(a) * .8, t.y, t.z + Math.cos(a) * .8], .16, .16, GUNMETAL2); }
     push(t.x, t.y + 1.45, t.z, 0, .8, .62, .95, t.yaw, PANEL);
-    push(t.x, t.y + 1.45, t.z, 3, .84, .09, .99, t.yaw, hot ? [1, .4, .1] : TECH);
-    push(t.x - s * .2, t.y + 1.86, t.z - c * .2, 3, .22, .18, .22, time * (hot ? 14 : 3), hot ? [1, .2, .1] : TECH);
-    for (const side of [-.2, .2]) push(t.x + s * .8 + c * side, t.y + 1.45, t.z + c * .8 - s * side, hot ? 3 : 0, .14, .14, .75, t.yaw, hot ? [1, .5, .1] : STEELGREY);
-    push(t.x, t.y + 2.2, t.z, 3, 1.1 * clamp(t.hp / TURRET_HP, 0, 1), .1, .08, cam.yaw, [.4, 1, .45]);
+    push(t.x, t.y + 1.45, t.z, 3, .84, .09, .99, t.yaw, hot ? GLINT : TECH);
+    push(t.x - s * .2, t.y + 1.86, t.z - c * .2, 3, .22, .18, .22, time * (hot ? 14 : 3), hot ? GLINT : TECH);
+    for (const side of [-.2, .2]) push(t.x + s * .8 + c * side, t.y + 1.45, t.z + c * .8 - s * side, hot ? 3 : 0, .14, .14, .75, t.yaw, hot ? GLINT : STEELGREY);
+    push(t.x, t.y + 2.2, t.z, 3, 1.1 * clamp(t.hp / TURRET_HP, 0, 1), .1, .08, cam.yaw, TECH);
     if (t.flash > 0 && Array.isArray(t.to)) beamBox([t.x + s * 1.2, t.y + 1.45, t.z + c * 1.2], t.to, .12, .12, TECH, 3);
   }
   for (const n of (mines || []).slice(0, MINES)) {
     if (!n || !Number.isFinite(n.x)) continue;
     push(n.x, n.y + .14, n.z, 0, .95, .26, .95, .78, GUNMETAL2); push(n.x, n.y + .14, n.z, 0, .95, .24, .95, 0, PANEL);
-    push(n.x, n.y + .34, n.z, 3, .22, .16, .22, 0, n.arm > 0 ? STEELGREY : Math.sin(time * 9) > 0 ? [1, .12, .2] : TECH);
+    push(n.x, n.y + .34, n.z, 3, .22, .16, .22, 0, n.arm > 0 ? STEELGREY : Math.sin(time * 9) > 0 ? GLINT : TECH);
   }
   if (!dome || !Number.isFinite(dome.x)) return;
   const weak = clamp(dome.hp / DOME_HP, .15, 1);
   for (let i = 0; i < 40; i++) {                             // the rim on the ground
     const a = i / 40 * 6.2832;
-    push(dome.x + Math.sin(a) * DOME_R, dome.y + .15, dome.z + Math.cos(a) * DOME_R, 3, 1.3, .2, .2, a, SHIELDBLUE);
+    push(dome.x + Math.sin(a) * DOME_R, dome.y + .15, dome.z + Math.cos(a) * DOME_R, 3, 1.3, .2, .2, a, TECH);
   }
   for (let i = 0; i < 90; i++) {                             // a lattice of small plates, thinner as it weakens
     const up = (i + .5) / 90, ring = Math.sqrt(1 - up * up), a = i * 2.39996 + time * .4, size = .24 * weak + .08;
-    push(dome.x + Math.sin(a) * ring * DOME_R, dome.y + up * DOME_R, dome.z + Math.cos(a) * ring * DOME_R, 3, size, size * .5, .08, a, i % 9 ? SHIELDBLUE : [.85, 1, 1], -Math.asin(up));
+    push(dome.x + Math.sin(a) * ring * DOME_R, dome.y + up * DOME_R, dome.z + Math.cos(a) * ring * DOME_R, 3, size, size * .5, .08, a, i % 9 ? TECH : GLINT, -Math.asin(up));
   }
 }
 function drawBuildPlayer(time) {
@@ -5189,6 +5196,10 @@ function drawEnemyEffects(time) {
       if (y > 0) push(w.p[0] + sx * side - fx * back, y, w.p[2] + sz * side - fz * back, 3, rad * .24, .3 - ring * .07, .3 - ring * .07, w.yaw, ring ? [.5, .72, .95] : [.92, .97, 1], 0, a + 1.5708);
     }
   }
+  else if (w.kind === 'pulse') {
+    const pitch = -Math.asin(clamp(w.v[1] / (Math.hypot(...w.v) || 1), -1, 1));
+    push(...w.p, 3, .24, .24, 1.5, w.yaw, TECH, pitch); push(...w.p, 3, .1, .1, 2, w.yaw, GLINT, pitch);
+  }
   else if (w.kind === 'shot' || w.kind === 'ric' || w.kind === 'pellet') {
     const pitch = -Math.asin(clamp(w.v[1] / (Math.hypot(...w.v) || 1), -1, 1)), c = w.kind === 'ric' ? [.4, 1, .9] : [1, .85, .35];
     push(...w.p, 3, .16, .16, w.kind === 'pellet' ? .6 : 1.8, w.yaw, c, pitch);
@@ -5204,9 +5215,9 @@ function drawEnemyEffects(time) {
   else if (w.kind === 'flash') push(...w.p, 3, .5, .5, .5, w.life * 20, [1, 1, .9], w.life * 14);
   else if (w.kind === 'ball') {
     const speed = Math.hypot(...w.v) || 1, d = w.v.map(v => v / speed), back = k => w.p.map((v, i) => v - d[i] * k);
-    push(...w.p, 3, 2.6, 2.6, 2.6, time * 11, [1, .95, .75], time * 8); push(...w.p, 3, 3.4, .5, 3.4, time * 14, [1, .45, .05]); push(...w.p, 3, .5, 3.4, 3.4, time * 9, [1, .45, .05]);
+    push(...w.p, 3, 2.6, 2.6, 2.6, time * 11, GLINT, time * 8); push(...w.p, 3, 3.4, .5, 3.4, time * 14, TECH); push(...w.p, 3, .5, 3.4, 3.4, time * 9, TECH);
     const tail = Math.min(26, (w.age || 0) * speed);
-    for (let i = 0; i < 9; i++) { const k = tail * (i + .5) / 9, size = 2 * (1 - i / 10); push(...back(k), 3, size, size, size, i + time * 6, [1, .8 - i * .08, .25 - i * .025], i * 2); }
+    for (let i = 0; i < 9; i++) { const k = tail * (i + .5) / 9, size = 2 * (1 - i / 10); push(...back(k), 3, size, size, size, i + time * 6, [.5 - i * .05, .95 - i * .06, 1], i * 2); }
   }
   else if (w.kind === 'arc') {                                // a pale crescent
     for (let i = -4; i <= 4; i++) {
