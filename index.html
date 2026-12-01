@@ -2963,11 +2963,13 @@ function step(dt) {
 // Every attack in the game is aimed at E, so each step E stands in for whichever monster you are fighting.
 let gameType = 'duel', coop = null;
 const net = () => pvp || coop;
+// a giant: size 1 is 24 m tall; its body, reach and drawing all grow with it
+const giant = (name, size, extra) => ({ name, size, h: 24 * size, r: 5.4 * size, huge: true, ...extra });
 const BEASTS = {            // h tall, r wide, hit = % of a health bar before toughness, wind = warning before it strikes
   crawler: { name: 'CRAWLER', h: 2.2, r: 1, hp: 45, speed: 13, hit: 5, wind: .45 },
   spitter: { name: 'SPITTER', h: 3.4, r: 1.1, hp: 60, speed: 9, hit: 6, wind: .7 },
   brute:   { name: 'BRUTE', h: 5.5, r: 2.2, hp: 300, speed: 8, hit: 13, wind: .8 },
-  kaiju:   { name: 'THE KAIJU', h: 34, r: 7.5, hp: 3600, speed: 6, hit: 16, wind: 1.2, huge: true },
+  kaiju:   giant('BIG BOI', 2.4, { hp: 3600, speed: 9, hit: 16, wind: 1.4 }),
 };
 const WAVES = [{ crawler: 6 }, { crawler: 6, spitter: 3 }, { crawler: 6, spitter: 3, brute: 2 }, { kaiju: 1 }];
 const WAVE_GAP = 6, DOWN_TIME = 10, WAVE_HEAL = 40;
@@ -2981,7 +2983,7 @@ function spawnBeast(type) {
   const edge = HALF * BLOCK - 8, spec = BEASTS[type];
   let x = 0, z = 0;
   for (let i = 0; i < 40; i++) {                              // out of sight down the street, not inside a building
-    const a = rr(0, 6.2832), far = spec.huge ? rr(70, 90) : rr(35, 70);
+    const a = rr(0, 6.2832), far = spec.huge ? rr(50, 60) + spec.h : rr(35, 70);
     x = clamp(P.x + Math.sin(a) * far, -edge, edge); z = clamp(P.z + Math.cos(a) * far, -edge, edge);
     if (spec.huge || !hit(x - spec.r, .1, z - spec.r, x + spec.r, spec.h, z + spec.r)) break;
   }
@@ -3002,7 +3004,7 @@ function hurtBeast(m, dmg, mine = true) {
 function killBeast(m) {
   m.hp = 0; m.dead = true; m.fall = 0; m.state = 'walk';
   dust(m.x, m.y + 1, m.z, m.huge ? 120 : 20, m.huge ? 34 : 10); sfx(m.huge ? 1 : .6, m.huge ? 160 : 420, m.huge ? 1.6 : .35);
-  if (m.huge) { jolt(1.8, .2); say('THE KAIJU FALLS!', 2.5); }
+  if (m.huge) { jolt(1.8, .2); say(m.name + ' FALLS!', 2.5); }
 }
 // a blast anywhere hurts every monster inside it
 function strikeBeasts(x, y, z, r) {
@@ -3054,7 +3056,8 @@ function beastMove(m, axis, d) {
   m[axis] = from;
   return true;
 }
-const mouth = m => [m.x + Math.sin(m.yaw) * 10, m.y + m.h * .83, m.z + Math.cos(m.yaw) * 10];
+const mouth = m => [m.x + Math.sin(m.yaw) * 7 * m.size, m.y + m.h * .83, m.z + Math.cos(m.yaw) * 7 * m.size];
+const STOMP = 15, SWEEP = 15;                               // reach per unit of a giant's size
 function beastStrike(m, t, flat) {                           // the moment a wind-up ends
   m.state = 'act'; m.t = 0; m.hits = 0;
   const all = raiders().filter(r => !r.down);
@@ -3065,29 +3068,29 @@ function beastStrike(m, t, flat) {                           // the moment a win
     for (const r of all) if (Math.hypot(r.x - m.x, r.z - m.z) < m.r + 3.5 && r.y - m.y < m.h + 2) strikeRaider(r, m.hit, m.x, m.z, m.type === 'brute' ? 28 : 8);
     if (m.type === 'brute') wreck(m.x + Math.sin(m.yaw) * 3, 1.5, m.z + Math.cos(m.yaw) * 3, 3.5);
   } else if (m.move === 'stomp') {
-    for (const r of all) if (Math.hypot(r.x - m.x, r.z - m.z) < 26 && r.y < 6) strikeRaider(r, m.hit + 4, m.x, m.z, 32);
-    for (let a = 0; a < 6.28; a += .7) wreck(m.x + Math.sin(a) * 18, 1.5, m.z + Math.cos(a) * 18, 5, 24);
+    for (const r of all) if (Math.hypot(r.x - m.x, r.z - m.z) < STOMP * m.size && r.y < 6) strikeRaider(r, m.hit + 4, m.x, m.z, 32);
+    for (let a = 0; a < 6.28; a += .7) wreck(m.x + Math.sin(a) * 10 * m.size, 1.5, m.z + Math.cos(a) * 10 * m.size, 6, 24);
   } else if (m.move === 'swipe') {
     for (const r of all) {
       const turn = Math.atan2(r.x - m.x, r.z - m.z) - m.yaw;
-      if (Math.hypot(r.x - m.x, r.z - m.z) < 25 && r.y < 28 && Math.cos(turn) > -.1) strikeRaider(r, m.hit, m.x, m.z, 40);
+      if (Math.hypot(r.x - m.x, r.z - m.z) < SWEEP * m.size && r.y < m.h * .8 && Math.cos(turn) > -.1) strikeRaider(r, m.hit, m.x, m.z, 40);
     }
-    for (let a = -1.4; a <= 1.4; a += .35) wreck(m.x + Math.sin(m.yaw + a) * 18, 11, m.z + Math.cos(m.yaw + a) * 18, 4.5, 28);
+    for (let a = -1.4; a <= 1.4; a += .35) wreck(m.x + Math.sin(m.yaw + a) * 11 * m.size, 8 * m.size, m.z + Math.cos(m.yaw + a) * 11 * m.size, 6, 28);
   }
 }
 // what you see and hear as an attack lands, on both computers
 function strikeShow(m) {
-  if (m.move === 'stomp') { dust(m.x, 0, m.z, 130, 34); if (m.y < 1) addCrater(m.x, m.z, 14); jolt(1.5, .1); sfx(1, 150, 1.1); }
-  else if (m.move === 'swipe') { dust(m.x + Math.sin(m.yaw) * 12, 6, m.z + Math.cos(m.yaw) * 12, 50, 24); cam.shake = Math.max(cam.shake, .8); sfx(1, 320, .6); }
+  if (m.move === 'stomp') { dust(m.x, 0, m.z, 130, 44); if (m.y < 1) addCrater(m.x, m.z, 9 * m.size); jolt(1.5, .1); sfx(1, 150, 1.1); }
+  else if (m.move === 'swipe') { dust(m.x + Math.sin(m.yaw) * 9 * m.size, 4 * m.size, m.z + Math.cos(m.yaw) * 9 * m.size, 60, 30); cam.shake = Math.max(cam.shake, .8); sfx(1, 320, .6); }
   else if (m.move === 'breath') sfx(1, 700, 1.4);
   else sfx(.3, m.move === 'glob' ? 900 : 350, .15);
 }
-const strikeCall = m => { say('⚠ KAIJU: ' + ({ stomp: 'STOMP', swipe: 'CLAW SWEEP', breath: 'ATOM BREATH' })[m.move] + ' ⚠', m.wind); sfx(.8, 240, .7); };
+const strikeCall = m => { say('⚠ ' + m.name + ': ' + ({ stomp: 'STOMP', swipe: 'CLAW SWEEP', breath: 'ATOM BREATH' })[m.move] + ' ⚠', m.wind); sfx(.8, 240, .7); };
 function stepBeast(m, dt, live) {
   m.px = m.x; m.py = m.y; m.pz = m.z; m.inv -= dt; m.hurtT -= dt; m.ccGuard -= dt; m.dazed -= dt;
   if (m.dead) { m.fall += dt; m.y = Math.max(0, m.y - 20 * dt); return; }
   const enraged = m.huge && m.hp < m.max / 2;
-  if (enraged && !m.called) { m.called = true; for (let i = 0; i < 5; i++) spawnBeast('crawler'); say('THE KAIJU CALLS ITS BROOD', 2); sfx(1, 500, 1); }
+  if (enraged && !m.called) { m.called = true; for (let i = 0; i < 5; i++) spawnBeast('crawler'); say(m.name + ' CALLS HIS BROOD', 2); sfx(1, 500, 1); }
   if (!m.huge) m.vy = Math.max(m.vy - 45 * dt, -60);
   let t = null, flat = Infinity;
   for (const r of live) { const d = Math.hypot(r.x - m.x, r.z - m.z); if (d < flat) { flat = d; t = r; } }
@@ -3101,7 +3104,7 @@ function stepBeast(m, dt, live) {
     m.vx = Math.sin(m.yaw) * m.speed * quick * go; m.vz = Math.cos(m.yaw) * m.speed * quick * go;
     m.cd -= dt * quick;
     if (m.cd <= 0) {
-      const move = m.huge ? (flat < 26 && t.y < 28 ? pick(['stomp', 'swipe']) : flat < 100 ? 'breath' : '') : spit ? (flat < 55 ? 'glob' : '') : flat < m.r + 3.5 && t.y - m.y < m.h + 2 ? 'bite' : '';
+      const move = m.huge ? (flat < STOMP * m.size && t.y < m.h * .8 ? pick(['stomp', 'swipe']) : flat < 70 + m.h ? 'breath' : '') : spit ? (flat < 55 ? 'glob' : '') : flat < m.r + 3.5 && t.y - m.y < m.h + 2 ? 'bite' : '';
       if (move) { m.state = 'wind'; m.move = move; m.t = 0; m.tx = t.x; m.ty = t.y + 1; m.tz = t.z; if (m.huge) strikeCall(m); }
     }
     if (!m.huge && !spit && t.y - m.y > 6 && m.grounded) m.vy = m.type === 'crawler' ? 34 : 28;     // leaps at anyone above
@@ -3131,7 +3134,7 @@ function stepBeast(m, dt, live) {
   if ((bx || bz) && m.type === 'crawler') m.vy = Math.max(m.vy, 18);                  // up the wall
   else if ((bx || bz) && !(m.stun > 0)) wreck(m.x + Math.sin(m.yaw) * (m.r + 1), m.y + 1.5, m.z + Math.cos(m.yaw) * (m.r + 1), 2.6);
   if (m.huge && (m.vx || m.vz) && !((m.hops -= dt) > 0)) {      // flattens what it walks through
-    m.hops = .2; wreck(m.x + Math.sin(m.yaw) * 7, rr(2, 18), m.z + Math.cos(m.yaw) * 7, 8.5, 20); cam.shake = Math.max(cam.shake, clamp(1 - flat / 90, 0, .45));
+    m.hops = .25; wreck(m.x + Math.sin(m.yaw) * 5 * m.size, rr(2, 12 * m.size), m.z + Math.cos(m.yaw) * 5 * m.size, 11, 20); cam.shake = Math.max(cam.shake, clamp(1 - flat / 90, 0, .45));
   }
   m.grounded = false;
   if (beastMove(m, 'y', m.vy * dt)) { if (m.vy < 0) m.grounded = true; m.vy = 0; }
@@ -3139,7 +3142,7 @@ function stepBeast(m, dt, live) {
   if (m.grounded && m.stun > 0) { m.vx *= 1 - 5 * dt; m.vz *= 1 - 5 * dt; }
   const edge = HALF * BLOCK - 3;
   m.x = clamp(m.x, -edge, edge); m.z = clamp(m.z, -edge, edge);
-  m.phase += Math.hypot(m.vx, m.vz) * dt * (m.huge ? .45 : .5);
+  m.phase += Math.hypot(m.vx, m.vz) * dt * (m.huge ? .6 / m.size : .5);
 }
 function stepGlobs(dt, live) {
   for (let i = raid.globs.length - 1; i >= 0; i--) {
@@ -3177,7 +3180,7 @@ function stepRaid(dt) {
   }
   stepRaider(dt);
 }
-const waveCall = () => { say(WAVES[raid.wave]?.kaiju ? '⚠ THE KAIJU IS HERE ⚠' : 'WAVE ' + (raid.wave + 1), 2.2); sfx(1, 500, .8); };
+const waveCall = () => { say(WAVES[raid.wave]?.kaiju ? '⚠ ' + BEASTS.kaiju.name + ' IS HERE ⚠' : 'WAVE ' + (raid.wave + 1), 2.2); sfx(1, 500, .8); };
 // each player looks after their own healing, getting back up, and the end of the run
 function stepRaider(dt) {
   if (raid.wave > raid.seen && raid.phase === 'wait') {
@@ -3260,7 +3263,7 @@ function takeRaid(r) {
     const m = old.get(id) || Object.assign(newBeast(type, id, at[0], at[2], num(max, 1, 1e5, 1)), { y: at[1] });
     const struck = m.state !== 'act' && state === 'act', wound = m.state !== 'wind' && state === 'wind';
     m.px = m.x; m.py = m.y; m.pz = m.z;
-    m.vx = (at[0] - m.x) * 30; m.vz = (at[2] - m.z) * 30; m.phase += Math.hypot(at[0] - m.x, at[2] - m.z) * (m.huge ? .45 : .5);
+    m.vx = (at[0] - m.x) * 30; m.vz = (at[2] - m.z) * 30; m.phase += Math.hypot(at[0] - m.x, at[2] - m.z) * (m.huge ? .6 / m.size : .5);
     if (dead && !m.dead) killBeast(m);
     Object.assign(m, { x: at[0], y: at[1], z: at[2], yaw: num(yaw, -10, 10), hp: num(hp, 0, 1e5), state: String(state), move: String(move), t: num(t, 0, 30), tx: num(tx, -400, 400), ty: num(ty, -50, 400), tz: num(tz, -400, 400), dead: !!dead });
     if (m.dead) m.fall += 1 / 30;
@@ -3299,7 +3302,7 @@ const SCALE = [.2, .42, .3], BELLY = [.68, .66, .42], CLAW = [.82, .78, .66], CR
 function drawBeast(m, time) {
   const a = drawAlpha, x = m.px + (m.x - m.px) * a, y = m.py + (m.y - m.py) * a, z = m.pz + (m.z - m.pz) * a;
   const s = Math.sin(m.yaw), c = Math.cos(m.yaw), tip = m.dead ? -Math.min(1, m.fall / (m.huge ? 2 : .6)) * 1.45 : 0, ct = Math.cos(tip), st = Math.sin(tip);
-  const skin = col => m.hurtT > .08 ? [1, .9, .85] : col, k = m.huge ? 1.4 : 1;   // the big one is drawn larger than life
+  const skin = col => m.hurtT > .08 ? [1, .9, .85] : col, k = m.size || 1;   // giants are the same model, scaled
   const part = (lx, ly, lz, w, h, d, col, mat = 0, pitch = 0) => {
     const up = (ly * ct - lz * st) * k, fwd = (ly * st + lz * ct) * k, right = lx * k;
     push(x + c * right + s * fwd, y + up, z - s * right + c * fwd, mat, w * k, h * k, d * k, m.yaw, mat ? col : skin(col), pitch + tip);
@@ -3372,7 +3375,7 @@ function drawBeasts(time) {
     drawBeast(m, time);
     if (m.dead || !m.huge) continue;
     if (m.state === 'wind' && m.move !== 'breath') {           // where it is about to hit
-      const sweep = m.move === 'swipe', r = sweep ? 25 : 26, from = sweep ? m.yaw - 1.65 : 0, span = sweep ? 3.3 : 6.2832;
+      const sweep = m.move === 'swipe', r = (sweep ? SWEEP : STOMP) * m.size, from = sweep ? m.yaw - 1.65 : 0, span = sweep ? 3.3 : 6.2832;
       for (let i = 0; i <= 36; i++) { const a = from + span * i / 36; push(m.x + Math.sin(a) * r, .35, m.z + Math.cos(a) * r, 3, 2.4, .3, .5, a, REDEYE); }
     }
     if (m.move === 'breath' && (m.state === 'wind' || m.state === 'act')) {
@@ -3395,8 +3398,8 @@ function raidHud() {
   if (gameType !== 'kaiju') return;
   const live = raid.mobs.filter(m => !m.dead), big = live.find(m => m.huge), last = raid.wave >= WAVES.length - 1;
   bar.style.color = '#ffe0d0';
-  bar.children[0].textContent = raid.phase === 'wait' ? (last ? 'THE KAIJU' : 'WAVE ' + (raid.wave + 1) + ' / ' + (WAVES.length - 1)) + ' IN ' + Math.ceil(raid.t)
-    : big ? 'THE KAIJU' + (live.length > 1 ? '  ·  brood ' + (live.length - 1) : '') + '  ·  ' + Math.hypot(big.x - P.x, big.z - P.z).toFixed(0) + ' m'
+  bar.children[0].textContent = raid.phase === 'wait' ? (last ? BEASTS.kaiju.name : 'WAVE ' + (raid.wave + 1) + ' / ' + (WAVES.length - 1)) + ' IN ' + Math.ceil(raid.t)
+    : big ? big.name + (live.length > 1 ? '  ·  brood ' + (live.length - 1) : '') + '  ·  ' + Math.hypot(big.x - P.x, big.z - P.z).toFixed(0) + ' m'
     : 'WAVE ' + (raid.wave + 1) + ' / ' + (WAVES.length - 1) + '  ·  ' + live.length + ' left';
   bar.children[1].firstChild.style.background = big ? '#ff5a1f' : '#5fd45a';
   bar.children[1].firstChild.style.width = (raid.phase !== 'fight' ? 0 : big ? big.hp / big.max : live.reduce((s, m) => s + m.hp, 0) / raid.total) * 100 + '%';
@@ -6476,7 +6479,7 @@ function selectScreen(which) {
   const stats = ['Power', 'Speed', 'Reach', 'Toughness'].map((n, i) => `<div class="stat"><span>${n}</span>${[1, 2, 3, 4, 5].map(v => `<i class="${v <= r.stats[i] ? 'on' : ''}"></i>`).join('')}</div>`).join('');
   const moves = r.moves.map(([a, name, what]) => `<div class="mv"><b>${bound(a)}</b><div>${name}<small>${what}</small></div></div>`).join('');
   return `<div class="pane left"><h2>${which === 'foe' ? 'CHOOSE YOUR RIVAL' : 'CHOOSE YOUR FIGHTER'}</h2>
-    <p class="sub">${which === 'swap' ? 'The round restarts for both of you. The score stays.' : solo ? (pickType === 'roam' ? 'Free Roam: the city is yours, with no enemies.' : 'Kaiju Attack: survive three waves, then bring down the Kaiju.') : which === 'who' ? 'Step 1 of 2' : 'Step 2 of 2 · you are ' + ROSTER[pickWho].name + (pick === pickWho ? ' · mirror match' : '')}</p>
+    <p class="sub">${which === 'swap' ? 'The round restarts for both of you. The score stays.' : solo ? (pickType === 'roam' ? 'Free Roam: the city is yours, with no enemies.' : 'Kaiju Attack: survive three waves, then bring down BIG BOI.') : which === 'who' ? 'Step 1 of 2' : 'Step 2 of 2 · you are ' + ROSTER[pickWho].name + (pick === pickWho ? ' · mirror match' : '')}</p>
     <div class="grid">${cards}</div>${solo ? btn('Start ▸', 'start', 'go') : which === 'swap' ? btn('Switch fighter ▸', 'doSwap', 'go') : btn(which === 'who' ? (online ? 'Go online ▸' : 'Confirm fighter ▸') : 'Start match ▸', which === 'who' ? 'toFoe' : 'start', 'go')}${btn('◂ Back', 'back')}</div>
     <div class="pane right"><h2>${r.name}</h2><p class="sub">${r.role}</p><p>${r.desc}</p>${stats}<h2 style="margin-top:16px">MOVES</h2>${moves}</div>`;
 }
@@ -6492,7 +6495,7 @@ const SCREENS = {
   swap: () => selectScreen('swap'),
   mp: () => `<div class="pane center"><h2>PLAY ONLINE</h2><p class="sub">You are ${ROSTER[pickWho].name}. One of you hosts, the other types the code.</p>
     <div class="row"><span>Mode (the host decides)</span><button data-act="coop">${settings.coop ? 'Kaiju co-op' : '1v1 duel'}</button></div>
-    ${settings.coop ? '<p class="sub">Both of you against the monsters: three waves, then the Kaiju. If you go down you get back up after ten seconds, unless you are both down.</p>' : `<div class="row"><span>Match (the host decides)</span><button data-act="rounds">${settings.bo5 ? 'Best of 5, with upgrades' : 'Endless'}</button></div>`}
+    ${settings.coop ? '<p class="sub">Both of you against the monsters: three waves, then BIG BOI. If you go down you get back up after ten seconds, unless you are both down.</p>' : `<div class="row"><span>Match (the host decides)</span><button data-act="rounds">${settings.bo5 ? 'Best of 5, with upgrades' : 'Endless'}</button></div>`}
     ${btn('Host a game', 'host', 'go')}
     <div class="row"><input id="code" maxlength="8" placeholder="ROOM CODE" value="${joinCode}" autocomplete="off" style="font:inherit;text-transform:uppercase;letter-spacing:3px;padding:9px;border-radius:8px;border:1px solid #6fb7ff44;background:#16213a;color:#fff"><button data-act="join">Join</button></div>
     <p id="netstatus" style="min-height:3em;color:#ffd25a">${netStatus}</p>
@@ -6513,7 +6516,7 @@ const SCREENS = {
     ${btn('Leave match', 'main')}</div>`,
   result: () => `<div class="pane center"><h2>${pvp.mine > pvp.theirs ? 'YOU WIN THE MATCH' : 'YOU LOSE THE MATCH'}</h2><p class="sub">${ROSTER[who].name} ${pvp.mine} - ${pvp.theirs} ${ROSTER[foe].name}</p>
     ${pvp.again ? '<p style="color:#ffd25a">Waiting for the other player…</p>' : btn(pvp.theyAgain ? 'Rematch (they are ready)' : 'Rematch', 'again', 'go')}${btn('Leave match', 'main')}</div>`,
-  raidover: () => `<div class="pane center"><h2>${raid.phase === 'won' ? 'KAIJU DEFEATED!' : 'THE CITY HAS FALLEN'}</h2><p class="sub">${ROSTER[who].name}${coop ? ' and ' + ROSTER[coop.kind].name : ''} · ${raid.phase === 'won' ? 'all waves cleared' : raid.wave >= WAVES.length - 1 ? 'beaten by the Kaiju' : 'overrun in wave ' + (raid.wave + 1)}</p>
+  raidover: () => `<div class="pane center"><h2>${raid.phase === 'won' ? 'BIG BOI DEFEATED!' : 'THE CITY HAS FALLEN'}</h2><p class="sub">${ROSTER[who].name}${coop ? ' and ' + ROSTER[coop.kind].name : ''} · ${raid.phase === 'won' ? 'all waves cleared' : raid.wave >= WAVES.length - 1 ? 'beaten by BIG BOI' : 'overrun in wave ' + (raid.wave + 1)}</p>
     ${coop && !coop.hosting ? '<p style="color:#ffd25a">The host can start another run…</p>' : btn('Play again', 'raidAgain', 'go')}${coop ? '' : btn('Change fighter', 'change')}${btn(coop ? 'Leave game' : 'Main menu', 'main')}</div>`,
   pause: () => coop ? `<div class="pane center"><h2>KAIJU CO-OP</h2><p class="sub">${ROSTER[who].name} with ${ROSTER[coop.kind].name} · ping ${coop.ping} ms · the game keeps running</p>
     ${btn('Back to the fight', 'resume', 'go')}${btn('Options', 'options')}${btn('Leave game', 'main')}</div>` : gameType !== 'duel' ? `<div class="pane center"><h2>PAUSED</h2><p class="sub">${ROSTER[who].name} · ${gameType === 'roam' ? 'Free Roam' : 'Kaiju Attack'}</p>
@@ -6771,7 +6774,7 @@ let winnerShown = '';
 function showWinner() {
   let html = '';
   if (gameType === 'kaiju') {
-    if (raid.phase === 'won' || raid.phase === 'lost') html = raid.phase === 'won' ? 'KAIJU DEFEATED!' : 'THE CITY HAS FALLEN';
+    if (raid.phase === 'won' || raid.phase === 'lost') html = raid.phase === 'won' ? 'BIG BOI DEFEATED!' : 'THE CITY HAS FALLEN';
     else if (P.death && coop) html = `YOU ARE DOWN<small>back in ${Math.max(0, Math.ceil(raid.down))}</small>`;
   } else if (truce.over && truce.t > 0 && !pvp?.stage && (P.death || E.death)) {
     const t = pvp || tally;
