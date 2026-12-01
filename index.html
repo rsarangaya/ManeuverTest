@@ -491,6 +491,7 @@ function swing(dt, wx, wz) {
     return;
   }
   c.len = Math.max(c.target, c.len - 30 * dt);             // chain takes up slack
+  c.len = Math.min(c.len, Math.max(2.5, c.a[1] - 4));      // never so long the arc dips into the street
   P.vy -= 40 * dt;
   P.vx += wx * 24 * dt; P.vz += wz * 24 * dt;              // steer / pump the swing
   const v = Math.hypot(P.vx, P.vy, P.vz);
