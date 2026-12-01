@@ -336,7 +336,7 @@ const cam = { yaw: .7, pitch: -.05, dist: 10, shake: 0, fov: 70, pos: [0, 5, -10
 const P = {};
 function resetPlayer() {
   Object.assign(P, { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: .7, grounded: true, wall: null,
-    charge: -1, airJumps: 1, dashes: 2, dash: 0, dashDir: [0,0,1], act: null, cm: null, leapCharge: -1, leaping: false, rushCd: 0, cds: {}, sun: 100, heat: 0, heatT: 0, empower: 0, vent: 0, burn: null, stunT: 0, ccGuard: 0, parryCd: 0, juggle: 0, cuts: 2, ammo: 12, gun: 0, scope: false, reload: 0, burst: 0, burstT: 0, pumpCd: 0, padCd: 0, trapCd: 0, netCd: 0, flashCd: 0, ricCd: 0, rollCd: 0, pad: null, trap: null, blindT: 0, ultLock: 0, cooled: true, held: null, flying: false, beam: null, swings: 0, hp: 100, iframe: 0, hurtT: 0, style: 0, zipT: 0, atkBuf: 0, hold: 0, cross: null, crossUsed: false, spin: null, chainHits: 0, lastHit: -9, storm: null, meteor: null, guill: null, kick: null, orbit: null, death: null, rail: null, railBeam: null, clones: [], drive: null, yell: null, inferno: 0, titan: 0, cutMark: null,
+    charge: -1, airJumps: 1, dashes: 2, dash: 0, dashDir: [0,0,1], act: null, cm: null, leapCharge: -1, leaping: false, rushCd: 0, cds: {}, sun: 100, heat: 0, heatT: 0, empower: 0, vent: 0, burn: null, stunT: 0, ccGuard: 0, parryCd: 0, juggle: 0, cuts: 2, ammo: maxAmmo(), gun: 0, scope: false, reload: 0, burst: 0, burstT: 0, pumpCd: 0, padCd: 0, trapCd: 0, netCd: 0, flashCd: 0, ricCd: 0, rollCd: 0, pad: null, trap: null, blindT: 0, ultLock: 0, cooled: true, held: null, flying: false, beam: null, swings: 0, hp: 100, iframe: 0, hurtT: 0, style: 0, zipT: 0, atkBuf: 0, hold: 0, cross: null, crossUsed: false, spin: null, chainHits: 0, lastHit: -9, storm: null, meteor: null, guill: null, kick: null, orbit: null, death: null, rail: null, railBeam: null, clones: [], drive: null, yell: null, inferno: 0, titan: 0, cutMark: null,
     reelBlock: null, whirl: null, carving: null, wasCarving: false, carveY: undefined, slashSide: 1, glide: false, dive: false, peak: 0,
     punch: 0, cool: 0, phase: 0, holding: null, coyote: 0, wallLock: 0, spaceAir: 0,
     h: 2, slide: false, slideCd: 0, shield: 0, calm: 0, mantle: null, jumpBuf: 0, landT: 1, airPress: false, px: 0, py: 0, pz: 0, chain: null, lash: null, reel: null, slashT: 0 });
@@ -810,7 +810,7 @@ function topple() {
   const dx = P.x - (b.x + nx * V / 2), dz = P.z - (b.z + nz * V / 2);
   const alongX = Math.abs(dx) > Math.abs(dz), sign = Math.sign(alongX ? dx : dz) || 1;
   dropTower(b, cut, alongX, sign, false);
-  if (pvp) netSend({ t: 'topple', i: buildings.indexOf(b), cut, alongX, sign });
+  if (net()) netSend({ t: 'topple', i: buildings.indexOf(b), cut, alongX, sign });
   dropChain(false); P.punch = .3; P.yaw = cam.yaw; act('yank', .7); style('topple', 22); jolt(.8, .06); sfx(1, 300, 1.2);
 }
 // everything above floor "cut" becomes one rigid falling piece. show = someone else toppled it
@@ -1279,7 +1279,7 @@ function horizonCut(x, y, z, yaw, mine) {
     dropTower(b, 1, alongX, sign, false, diag);
     const falling = fallers[fallers.length - 1];
     if (falling) falling.crushed = true;              // the cut already did its damage; no second hit
-    if (pvp && mine) netSend({ t: 'topple', i: buildings.indexOf(b), cut: 1, alongX, sign, diag });
+    if (net() && mine) netSend({ t: 'topple', i: buildings.indexOf(b), cut: 1, alongX, sign, diag });
   }
   for (let d = 4; d < HORIZON_REACH; d += 4) dust(x + fx * d, y, z + fz * d, 7, 12);
   if (mine) {
@@ -1549,6 +1549,7 @@ function stepClones(list, mine, dt) {
 
 // ───────── SHOOTYGAL: fast, fragile up close, deadly with room to aim ─────────
 const RIFLE_DMG = 13, HEAD_BONUS = 1.5, AMMO = 12, RELOAD = 1.4, BULLET = 190;
+const AUTO_DMG = 9, AUTO_GAP = .11, AUTO_MAG = 36;      // in Kaiju mode only, hold to spray
 // the railgun: her ultimate. Superspeed while it is out, and two lasers that go straight through anything.
 // RAIL_WIDTH is the laser's radius: 10 m across
 const RAIL_DMG = 120, RAIL_TIME = 10, RAIL_WIDTH = 5, RAIL_REACH = 160, RAIL_GAP = .35, RAIL_FLASH = .3, RAIL_RUSH = 1.7;
@@ -1569,10 +1570,10 @@ function useAmmo(n = 1) {
   if (P.ammo <= 0) { P.ammo = 0; P.reload = RELOAD; say('RELOADING', RELOAD); sfx(.5, 900, .3); }
   return true;
 }
-function shootBullet(spread = 0) {
+function shootBullet(spread = 0, dmg = RIFLE_DMG) {
   if (!useAmmo()) return;
   const { from, d } = gunAim(), u = [d[0] + rr(-spread, spread), d[1] + rr(-spread, spread), d[2] + rr(-spread, spread)];
-  fire(from, u, 'shot', BULLET, .75, { dmg: RIFLE_DMG });
+  fire(from, u, 'shot', BULLET, .75, { dmg });
   P.yaw = cam.yaw; P.punch = .2; sfx(.45, 2600, .07);
 }
 function shotgun() {
@@ -1595,15 +1596,16 @@ function shootyActions(look) {
     if (pressed.has('mouse0') && !m && r.gap <= 0 && r.shots > 0) { r.shots--; r.gap = RAIL_GAP; railFire(); }
     if (!r.shots && r.gap <= 0 || r.t > RAIL_TIME) P.rail = null;
   }
-  const free = !m;
+  const free = !m, auto = gameType === 'kaiju';
   if (pressed.has('KeyV') && free) { P.gun = P.gun ? 0 : 1; P.burst = 0; P.hold = 0; say(P.gun ? 'SHOTGUN' : 'RIFLE', .6); sfx(.5, 1700, .1); }
   P.scope = free && (!P.gun || !!P.rail) && keys.has('mouse2');
   if (pressed.has('mouse0') && free && !P.rail) {
-    if (!P.gun) { if (P.cool <= 0) { P.cool = .24; P.hold = 0; P.burst = 0; shootBullet(); style('slash', 2); } }
+    if (!P.gun) { if (!auto && P.cool <= 0) { P.cool = .24; P.hold = 0; P.burst = 0; shootBullet(); style('slash', 2); } }
     else if (P.pumpCd <= 0 && useAmmo(2)) { P.pumpCd = 1.4; shotgun(); style('kick', 6); }
   }
   P.hold = keys.has('mouse0') ? P.hold + STEP : 0;
-  if (free && !P.gun && !P.rail && P.hold > .22 && P.cool <= 0 && !(P.burst > 0)) { P.burst = 3; P.burstT = 0; }
+  if (auto && free && !P.gun && !P.rail && keys.has('mouse0') && P.cool <= 0 && P.ammo > 0) { P.cool = AUTO_GAP; shootBullet(P.scope ? .005 : .02, AUTO_DMG); }
+  if (!auto && free && !P.gun && !P.rail && P.hold > .22 && P.cool <= 0 && !(P.burst > 0)) { P.burst = 3; P.burstT = 0; }
   if (P.burst > 0 && (P.burstT -= STEP) <= 0) { P.burst--; P.burstT = .07; shootBullet(P.scope ? .005 : .018); if (!P.burst) P.cool = .45; }
   if (pressed.has('KeyE') && P.dashes > 0 && !P.dash) {
     P.cm = null; P.dashes--; P.dash = .16; P.wall = null; P.yaw = cam.yaw;
@@ -1982,7 +1984,7 @@ function ragdoll(m, dt, done, smash) {
 let slides = [], rubble = [];
 function landslide(x, y, z, yaw, mine, show) {
   slides.push({ x, y, z, yaw, mine, show, d: 2, cd: 0, n: 0, hit: false });
-  if (pvp && !show) netSend({ t: 'slide', x, y, z, yaw });
+  if (net() && !show) netSend({ t: 'slide', x, y, z, yaw });
 }
 function shockwave(from, to, mine) {
   const d = to.map((v, i) => v - from[i]), l = Math.hypot(...d) || 1;
@@ -3419,7 +3421,7 @@ const UPGRADES = {
 };
 const perk = id => !!pvp?.bo5 && pvp.perks.has(id);
 const maxDashes = () => (ROSTER[who].dashes || 2) + (perk('dash') ? 1 : 0);
-const maxAmmo = () => perk('mag') ? 18 : AMMO;
+const maxAmmo = () => gameType === 'kaiju' ? AUTO_MAG : perk('mag') ? 18 : AMMO;
 const damagePerk = () => perk('power') ? 1.1 : perk('lens') && P.cm?.name === 'beam' ? 1.3 : perk('club') && P.cm?.name === 'punch' ? 1.25 : 1;
 // a hit on me, after toughness and any shield
 function soak(loss) {
