@@ -336,7 +336,7 @@ const cam = { yaw: .7, pitch: -.05, dist: 10, shake: 0, fov: 70, pos: [0, 5, -10
 const P = {};
 function resetPlayer() {
   Object.assign(P, { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: .7, grounded: true, wall: null,
-    charge: -1, airJumps: 1, dashes: 2, dash: 0, dashDir: [0,0,1], act: null, cm: null, leapCharge: -1, leaping: false, rushCd: 0, cds: {}, sun: 100, heat: 0, heatT: 0, empower: 0, vent: 0, burn: null, stunT: 0, ccGuard: 0, parryCd: 0, juggle: 0, cuts: 2, ammo: maxAmmo(), gun: 0, scope: false, reload: 0, burst: 0, burstT: 0, pumpCd: 0, padCd: 0, trapCd: 0, netCd: 0, flashCd: 0, ricCd: 0, rollCd: 0, pad: null, trap: null, blindT: 0, ultLock: 0, cooled: true, held: null, flying: false, beam: null, swings: 0, hp: 100, iframe: 0, hurtT: 0, style: 0, zipT: 0, atkBuf: 0, hold: 0, cross: null, crossUsed: false, spin: null, chainHits: 0, lastHit: -9, storm: null, meteor: null, guill: null, kick: null, orbit: null, death: null, rail: null, railBeam: null, clones: [], drive: null, yell: null, inferno: 0, titan: 0, cutMark: null,
+    charge: -1, airJumps: 1, dashes: 2, dash: 0, dashDir: [0,0,1], act: null, cm: null, leapCharge: -1, leaping: false, rushCd: 0, cds: {}, sun: 100, heat: 0, heatT: 0, empower: 0, vent: 0, burn: null, stunT: 0, ccGuard: 0, parryCd: 0, juggle: 0, cuts: 2, turrets: [], mines: [], dome: null, mineStock: MINES, mineT: 0, domeCd: 0, ocT: 0, ocCd: 0, ammo: maxAmmo(), gun: 0, scope: false, reload: 0, burst: 0, burstT: 0, pumpCd: 0, padCd: 0, trapCd: 0, netCd: 0, flashCd: 0, ricCd: 0, rollCd: 0, pad: null, trap: null, blindT: 0, ultLock: 0, cooled: true, held: null, flying: false, beam: null, swings: 0, hp: 100, iframe: 0, hurtT: 0, style: 0, zipT: 0, atkBuf: 0, hold: 0, cross: null, crossUsed: false, spin: null, chainHits: 0, lastHit: -9, storm: null, meteor: null, guill: null, kick: null, orbit: null, death: null, rail: null, railBeam: null, clones: [], drive: null, yell: null, inferno: 0, titan: 0, cutMark: null,
     reelBlock: null, whirl: null, carving: null, wasCarving: false, carveY: undefined, slashSide: 1, glide: false, dive: false, peak: 0,
     punch: 0, cool: 0, phase: 0, holding: null, coyote: 0, wallLock: 0, spaceAir: 0,
     h: 2, slide: false, slideCd: 0, shield: 0, calm: 0, mantle: null, jumpBuf: 0, landT: 1, airPress: false, px: 0, py: 0, pz: 0, chain: null, lash: null, reel: null, slashT: 0 });
@@ -1553,7 +1553,7 @@ const AUTO_DMG = 9, AUTO_GAP = .11, AUTO_MAG = 36;      // in Kaiju mode only, h
 // the railgun: her ultimate. Superspeed while it is out, and two lasers that go straight through anything.
 // RAIL_WIDTH is the laser's radius: 10 m across
 const RAIL_DMG = 120, RAIL_TIME = 10, RAIL_WIDTH = 5, RAIL_REACH = 160, RAIL_GAP = .35, RAIL_FLASH = .3, RAIL_RUSH = 1.7;
-const GUNFIRE = new Set(['shot', 'pellet', 'net', 'flash', 'ric']);
+const GUNFIRE = new Set(['shot', 'pellet', 'net', 'flash', 'ric', 'ball']);
 // a shot in flight; waves already travel, draw and cross the network
 function fire(from, d, kind, speed, life, extra = {}) {
   waves.push({ p: from.slice(), v: d.map(v => v * speed), yaw: Math.atan2(d[0], d[2]), kind, life, age: 0, cd: 0, mine: true, hit: false, ...extra });
@@ -1742,6 +1742,11 @@ function stepBolt(w, dt) {
     if (wall) w.p = wall.p.slice(); else for (let a = 0; a < 3; a++) w.p[a] += w.v[a] * dt;
   }
   if (w.kind === 'pellet') return expired || !!wall;
+  if (w.kind === 'ball') {
+    if (!struck && !wall && !expired) return false;
+    shellBurst(w);
+    return true;
+  }
   if (w.kind === 'flash') {
     if (!struck && !wall && !expired) return false;
     for (let i = 0; i < 40; i++) debris(...w.p, rr(.2, .5), [1, 1, .95], rr(-24, 24), rr(-6, 24), rr(-24, 24), rr(.15, .4));
@@ -1807,6 +1812,7 @@ function cinderMove(dt) {
   if (who === 'shoot') return shootyMove(dt);
   if (who === 'civ') return civMove(dt);
   if (who === 'ninja') return ninjaMove(dt);
+  if (who === 'build') return buildMove(dt);
   if (who === 'slash') return slashMove(dt);
   if (who === 'brute') return bruteMove(dt);
   if (who === 'halo') return haloMove(dt);
@@ -2616,6 +2622,7 @@ const COOLDOWNS = {
   halo:   { mouse2: 3, KeyF: 6, KeyG: 6, KeyT: 5, KeyZ: 7 },
   slash:  { KeyF: 3, KeyG: 2, KeyT: 4 },
   shoot:  {},
+  build:  {},
 };
 const cooldownsOn = () => net() ? !!net().cooldowns : !!settings.cooldowns;
 // anything a move can set going; if one of these changed, the move started
@@ -2641,6 +2648,7 @@ function fighterActions() {
   if (who === 'shoot') return shootyActions(look);
   if (who === 'civ') return civActions();
   if (who === 'ninja') return ninjaActions(look);
+  if (who === 'build') return buildActions(look);
   if (who === 'cinder') return cinderActions(look);
   const busy = P.storm || P.meteor || P.guill || P.kick || P.cross;
   // attack: instant, buffered; keep holding for CROSSFALL
@@ -3120,12 +3128,13 @@ function stepBeast(m, dt, live) {
       if (m.t >= m.hits * .22) {
         m.hits++;
         const from = mouth(m), d = [m.tx - from[0], m.ty - from[1], m.tz - from[2]], l = Math.hypot(...d) || 1, u = d.map(v => v / l);
-        const reach = raycast(from, u, l + 12)?.t ?? l + 12;
+        const stop = shieldedReach(from, u, raycast(from, u, l + 12)?.t ?? l + 12), reach = stop.reach;
+        if (stop.owner !== undefined) drainDome(stop.owner, 9);
         for (const r of live) {
           const p = [r.x - from[0], r.y + 1 - from[1], r.z - from[2]], k2 = clamp(dot(p, u), 0, reach);
           if (Math.hypot(p[0] - u[0] * k2, p[1] - u[1] * k2, p[2] - u[2] * k2) < 3.5) strikeRaider(r, 9, m.x, m.z, 16);
         }
-        wreck(from[0] + u[0] * reach, from[1] + u[1] * reach, from[2] + u[2] * reach, 4.5, 24);
+        if (stop.owner === undefined) wreck(from[0] + u[0] * reach, from[1] + u[1] * reach, from[2] + u[2] * reach, 4.5, 24);
       }
     }
     if (m.t >= (m.move === 'breath' ? 1.6 : .35)) { m.state = 'walk'; m.t = 0; m.cd = m.huge ? 1.8 : rr(.9, 1.8); }
@@ -3149,6 +3158,8 @@ function stepGlobs(dt, live) {
     const g = raid.globs[i];
     g.v[1] -= 30 * dt;
     for (let a = 0; a < 3; a++) g.p[a] += g.v[a] * dt;
+    const shield = domes().find(([d]) => inDome(d, ...g.p));
+    if (shield) { drainDome(shield[1], 12); dust(g.p[0], g.p[1], g.p[2], 6, 6); raid.globs.splice(i, 1); continue; }
     const got = live.find(r => Math.hypot(r.x - g.p[0], r.y + 1.2 - g.p[1], r.z - g.p[2]) < 2.2);
     if (!got && g.p[1] > 0 && !hitPoint(...g.p, .4)) continue;
     if (got) strikeRaider(got, BEASTS.spitter.hit, g.p[0] - g.v[0], g.p[2] - g.v[2], 10);
@@ -3178,6 +3189,7 @@ function stepRaid(dt) {
     }
     if ((raid.phase === 'wait' || raid.phase === 'fight') && live.length === 0) raid.phase = 'lost';
   }
+  if (who === 'build') stepBuild(dt);
   stepRaider(dt);
 }
 const waveCall = () => { say(WAVES[raid.wave]?.kaiju ? '⚠ ' + BEASTS.kaiju.name + ' IS HERE ⚠' : 'WAVE ' + (raid.wave + 1), 2.2); sfx(1, 500, .8); };
@@ -3291,6 +3303,8 @@ function coopNet(m) {
     }
   } else if (m.t === 'ouch' && !coop.hosting) hurtPlayer(num(m.d, 0, 40), num(m.x, -400, 400), num(m.z, -400, 400), num(m.k, 0, 40));
   else if (m.t === 'again' && !coop.hosting) raidAgain();
+  else if (m.t === 'dome') drainDome(true, num(m.d, 0, 20));
+  else if (m.t === 'boom') explode(num(m.x, -400, 400), num(m.y, 0, 300), num(m.z, -400, 400));
   else if (m.t === 'slide') landslide(num(m.x, -400, 400), num(m.y, 0, 300), num(m.z, -400, 400), num(m.yaw, -10, 10), false, true);
   else if (m.t === 'topple') takeTopple(m);
   else if (m.t === 'ping') netSend({ t: 'pong', at: m.at });
@@ -3380,7 +3394,7 @@ function drawBeasts(time) {
     }
     if (m.move === 'breath' && (m.state === 'wind' || m.state === 'act')) {
       const from = mouth(m), d = [m.tx - from[0], m.ty - from[1], m.tz - from[2]], l = Math.hypot(...d) || 1, u = d.map(v => v / l);
-      const reach = raycast(from, u, l + 12)?.t ?? l + 12, to = from.map((v, i) => v + u[i] * reach);
+      const reach = shieldedReach(from, u, raycast(from, u, l + 12)?.t ?? l + 12).reach, to = from.map((v, i) => v + u[i] * reach);
       if (m.state === 'wind') beamBox(from, to, .15, .15, [.35, .85, 1], 3);
       else {
         const w = 1.5 + Math.sin(time * 40) * .25;
@@ -3405,6 +3419,302 @@ function raidHud() {
   bar.children[1].firstChild.style.width = (raid.phase !== 'fight' ? 0 : big ? big.hp / big.max : live.reduce((s, m) => s + m.hp, 0) / raid.total) * 100 + '%';
 }
 
+// ───────── BUILDBOI: Kaiju mode only. Turrets, a shield, mines and a very big gun ─────────
+const RIVET_DMG = 11, RIVET_GAP = .18, WRENCH_DMG = 18, TURRETS = 2, TURRET_HP = 80, TURRET_DMG = 8, TURRET_RATE = .6, TURRET_RANGE = 45;
+const DOME_R = 9, DOME_HP = 150, DOME_LIFE = 20, DOME_CD = 15, OC_TIME = 6, OC_CD = 18, MINES = 3, MINE_BACK = 8, MINE_DMG = 80, MINE_R = 8;
+const CANNON_BUILD = 1.5, CANNON_DMG = 550, SHELL_BLAST = 20;
+// every shield standing: mine and my ally's
+const domes = () => [[P.dome, true], [coop?.state?.s?.dome, false]].filter(([d]) => d && Number.isFinite(d.x));
+const inDome = (d, x, y, z) => Math.hypot(x - d.x, y - d.y, z - d.z) < DOME_R;
+function drainDome(mine, n) {
+  if (!mine) return netSend({ t: 'dome', d: n });
+  if (P.dome && (P.dome.hp -= n) <= 0) { dust(P.dome.x, 2, P.dome.z, 50, 20); sfx(.8, 900, .5); say('SHIELD DOWN', 1); P.dome = null; }
+}
+// how far a beam gets before a shield stops it
+function shieldedReach(from, u, max) {
+  let reach = max, owner;
+  for (const [d, mine] of domes()) {
+    const o = [from[0] - d.x, from[1] - d.y, from[2] - d.z], b = dot(o, u), disc = b * b - dot(o, o) + DOME_R * DOME_R;
+    if (disc < 0) continue;
+    const t = -b - Math.sqrt(disc);
+    if (t > 0 && t < reach) { reach = t; owner = mine; }
+  }
+  return { reach, owner };
+}
+function buildActions(look) {
+  const m = P.cm;
+  if (m?.name === 'cannon') {                                // planted: fire when it has assembled
+    if (pressed.has('mouse0') && m.t > CANNON_BUILD && m.shots > 0 && m.gap <= 0) cannonFire(m);
+    return;
+  }
+  const free = !m;
+  if (keys.has('mouse0') && free && P.cool <= 0) {
+    P.cool = RIVET_GAP;
+    const from = [P.x - Math.cos(cam.yaw) * .4 + Math.sin(cam.yaw) * .9, P.y + 1.35, P.z + Math.sin(cam.yaw) * .4 + Math.cos(cam.yaw) * .9];
+    const to = aimPoint(140).p, d = sub(to, from), l = Math.hypot(...d) || 1;
+    fire(from, d.map(v => v / l), 'shot', BULLET, .75, { dmg: RIVET_DMG });
+    P.yaw = cam.yaw; P.punch = .2; sfx(.35, 1900, .06);
+  }
+  if (pressed.has('mouse2') && free) { startCm('wrench', { done: false }); P.yaw = cam.yaw; sfx(.4, 700, .15); }
+  if (pressed.has('KeyE') && P.dashes > 0 && !P.dash) {
+    P.cm = null; P.dashes--; P.dash = .16; P.wall = null; P.yaw = cam.yaw;
+    const y = P.grounded ? Math.max(0, look[1]) : look[1], l = Math.hypot(look[0], y, look[2]);
+    P.dashDir = [look[0] / l, y / l, look[2] / l]; style('dash', 5); sfx(.35, 1300, .25);
+  }
+  const ahead = k => ({ x: P.x + Math.sin(cam.yaw) * k, y: P.y, z: P.z + Math.cos(cam.yaw) * k });
+  if (pressed.has('KeyF') && free && P.grounded) {
+    P.turrets.push({ ...ahead(2.5), hp: TURRET_HP, cd: .8, yaw: cam.yaw, flash: 0, boost: 0, to: null });
+    if (P.turrets.length > TURRETS) P.turrets.shift();
+    say('TURRET ' + P.turrets.length + ' / ' + TURRETS, .8); dust(P.x, P.y, P.z, 14, 8); sfx(.6, 800, .25);
+  }
+  if (pressed.has('KeyG')) {
+    if (P.domeCd > 0) say('SHIELD IN ' + Math.ceil(P.domeCd) + 's', .6);
+    else { P.domeCd = DOME_CD; P.dome = { x: P.x, y: P.y, z: P.z, hp: DOME_HP, t: DOME_LIFE }; say('SHIELD UP', .9); dust(P.x, P.y, P.z, 40, 20); sfx(.8, 1400, .6); }
+  }
+  if (pressed.has('KeyZ')) {
+    if (!P.mineStock) say('NEXT MINE IN ' + Math.ceil(P.mineT) + 's', .6);
+    else {
+      if (P.mineStock-- === MINES) P.mineT = MINE_BACK;
+      P.mines.push({ x: P.x, y: P.y, z: P.z, arm: .8 });
+      if (P.mines.length > MINES) P.mines.shift();
+      say('MINE · ' + P.mineStock + ' LEFT', .7); sfx(.5, 1800, .15);
+    }
+  }
+  if (pressed.has('KeyR')) {
+    if (P.ocCd > 0) say('OVERCLOCK IN ' + Math.ceil(P.ocCd) + 's', .6);
+    else if (!P.turrets.length) say('NO TURRETS TO OVERCLOCK', .7);
+    else { P.ocCd = OC_CD; P.ocT = OC_TIME; say('OVERCLOCK', 1); sfx(.9, 2200, .5); }
+  }
+  if (pressed.has('KeyQ') && free) {
+    if (P.style < 100 && !debug) say('STYLE ' + (P.style | 0) + '%', .7);
+    else { spendUlt(); startCm('cannon', { aim: cam.yaw, tilt: 0, shots: 2, gap: 0, left: 3 }); say('SIEGE CANNON', 1.6); sfx(1, 300, 1.4); }
+  }
+}
+function buildMove(dt) {
+  const m = P.cm;
+  if (!m) return false;
+  m.t += dt;
+  const done = () => { if (P.cm === m) P.cm = null; };
+  if (m.name === 'cannon') {
+    m.gap -= dt;
+    m.aim = cam.yaw; m.tilt = clamp(cam.pitch, -1.35, .6);   // the barrel goes where you look
+    P.yaw = m.aim; P.punch = .1; P.vx = P.vz = 0; P.vy = Math.max(P.vy - 38 * dt, -60);
+    if (!m.shots && m.gap <= 0 || m.t > CANNON_BUILD + 8) done();
+    return true;
+  }
+  P.punch = .1;
+  if (!m.done && m.t > .12) {                                // the wrench lands: hurt monsters, mend my own gear
+    m.done = true;
+    if (enemyNear(5) && facingEnemy()) { E.inv = 0; damageEnemy(WRENCH_DMG); jolt(.3, .03); }
+    let mended = false;
+    for (const t of P.turrets) if (Math.hypot(t.x - P.x, t.y - P.y, t.z - P.z) < 5) { t.hp = TURRET_HP; t.boost = 4; mended = true; dust(t.x, t.y + 1, t.z, 8, 5); }
+    const d = P.dome;
+    if (d && Math.hypot(d.x - P.x, d.z - P.z) < 5) { d.hp = DOME_HP; d.t = DOME_LIFE; mended = true; }
+    if (mended) { say('REPAIRED', .6); sfx(.6, 2600, .12); }
+  }
+  if (m.t > .35) done();
+  return false;
+}
+// turrets, mines and the shield carry on whatever he is doing, even while he is down
+function stepBuild(dt) {
+  P.domeCd -= dt; P.ocCd -= dt; P.ocT -= dt;
+  if (P.mineStock < MINES && (P.mineT -= dt) <= 0) { P.mineStock++; P.mineT = MINE_BACK; }
+  if (P.dome && (P.dome.t -= dt) <= 0) P.dome = null;
+  const live = raid.mobs.filter(m => !m.dead);
+  for (let i = P.turrets.length - 1; i >= 0; i--) {
+    const t = P.turrets[i], quick = P.ocT > 0 || t.boost > 0, head = [t.x, t.y + 1.5, t.z];
+    t.flash -= dt; t.boost -= dt; t.cd -= dt * (quick ? 2 : 1);
+    // monsters wreck it: standing against it, or catching it with an attack
+    let harm = 0;
+    for (const m of live) {
+      const d = Math.hypot(m.x - t.x, m.z - t.z);
+      if (!m.huge && d < m.r + 2.5 && Math.abs(m.y - t.y) < 3) harm += 10;
+      if (m.state !== 'act') continue;
+      if (m.move === 'bite' && d < m.r + 4) harm += 40;
+      else if ((m.move === 'stomp' || m.move === 'swipe') && d < STOMP * m.size) harm += 150;
+      else if (m.move === 'breath') {
+        const from = mouth(m), u = norm([m.tx - from[0], m.ty - from[1], m.tz - from[2]]), p = sub(head, from), k = clamp(dot(p, u), 0, shieldedReach(from, u, 200).reach);
+        if (Math.hypot(p[0] - u[0] * k, p[1] - u[1] * k, p[2] - u[2] * k) < 3.5) harm += 60;
+      }
+    }
+    for (const g of raid.globs) if (Math.hypot(g.p[0] - t.x, g.p[1] - t.y - 1, g.p[2] - t.z) < 2.5) harm += 60;
+    if ((t.hp -= harm * dt) <= 0) { dust(t.x, t.y + 1, t.z, 24, 12); sfx(.7, 400, .4); say('TURRET LOST', .8); P.turrets.splice(i, 1); continue; }
+    let target = null, best = TURRET_RANGE;
+    for (const m of live) { const d = Math.hypot(m.x - t.x, m.z - t.z) - m.r; if (d < best) { best = d; target = m; } }
+    if (!target) continue;
+    t.yaw = Math.atan2(target.x - t.x, target.z - t.z);
+    if (t.cd > 0) continue;
+    const at = [target.x, target.y + Math.min(target.h * .5, 6), target.z], d = sub(at, head), l = Math.hypot(...d) || 1;
+    if (raycast(head, d.map(v => v / l), l - target.r)) continue;             // a building is in the way
+    t.cd = TURRET_RATE; t.flash = .08;
+    t.to = at.map((v, a) => v - d[a] / l * target.r);
+    hurtBeast(target, TURRET_DMG);
+  }
+  for (let i = P.mines.length - 1; i >= 0; i--) {
+    const n = P.mines[i];
+    if ((n.arm -= dt) > 0 || !live.some(m => !m.dead && Math.hypot(m.x - n.x, m.z - n.z) < m.r + 1.5 && m.y - n.y < 3)) continue;
+    P.mines.splice(i, 1);
+    for (const m of live) if (Math.hypot(m.x - n.x, m.z - n.z) < m.r + MINE_R && m.y - n.y < MINE_R) hurtBeast(m, MINE_DMG);
+    wreck(n.x, n.y + 1, n.z, 4, 24); erupt(n.x, n.y, n.z, MINE_R * .7, FIRE); dust(n.x, n.y, n.z, 40, 22); jolt(.8, .05); sfx(1, 300, .7);
+  }
+}
+// ── the Siege Cannon ──
+function cannonFire(m) {
+  m.shots--; m.gap = 1;
+  const cp = Math.cos(m.tilt), d = [Math.sin(m.aim) * cp, Math.sin(m.tilt), Math.cos(m.aim) * cp];
+  // two towers for the first shot, whatever is left for the second
+  const pivot = [P.x, P.y + 2.4, P.z], near = raycast(pivot, d, 4.5), reach = near ? Math.max(0, near.t - .6) : 4.5;
+  fire(pivot.map((v, i) => v + d[i] * reach), d, 'ball', 95, 1.6, { towers: m.shots ? Math.min(2, m.left) : m.left, owner: m });
+  P.punch = .3; jolt(1.6, .1); sfx(1, 160, 1.2); dust(P.x, P.y, P.z, 36, 20);
+}
+function shellBurst(w) {
+  const [x, y, z] = w.p;
+  let left = w.towers;
+  const gap = b => Math.hypot(x - clamp(x, b.x, b.x + b.nx * V), z - clamp(z, b.z, b.z + b.nz * V));
+  for (const b of buildings.filter(b => gap(b) <= 28).sort((p, q) => gap(p) - gap(q))) {
+    if (left <= 0) break;
+    if (!floorStands(b, 4.5)) continue;
+    const dx = b.x + b.nx * V / 2 - x, dz = b.z + b.nz * V / 2 - z, alongX = Math.abs(dx) > Math.abs(dz), sign = Math.sign(alongX ? dx : dz) || 1;
+    dropTower(b, 1, alongX, sign, false);
+    const falling = fallers[fallers.length - 1];
+    if (falling) falling.crushed = true;
+    if (net()) netSend({ t: 'topple', i: buildings.indexOf(b), cut: 1, alongX, sign });
+    left--;
+  }
+  if (w.owner) w.owner.left -= w.towers - left;
+  for (const m of raid.mobs) if (!m.dead && Math.hypot(m.x - x, clamp(y, m.y, m.y + m.h) - y, m.z - z) < SHELL_BLAST + m.r) hurtBeast(m, CANNON_DMG);
+  byEnemy = true; carve(x, y, z, 12, 40); byEnemy = false;
+  if (y < 3) addCrater(x, z, 16);
+  dust(x, y, z, 90, 55);
+  explode(x, y, z);
+  netSend({ t: 'boom', x, y, z });
+}
+// the shell going off: a swelling fireball, a ring racing along the ground and a column of smoke
+let blasts = [];
+const BLAST_TIME = 1.8;
+function explode(x, y, z) {
+  blasts = blasts.filter(b => clock - b.at < BLAST_TIME).concat({ at: clock, x, y, z, r: SHELL_BLAST });
+  quietly(() => {
+    for (let i = 0; i < 220; i++) {
+      const a = rr(0, 6.283), up = rr(-.2, 1), flat = Math.sqrt(1 - up * up), v = rr(25, 70);
+      debris(x, y + 1, z, rr(.25, .9), i % 3 ? [1, rr(.35, .8), .08] : [.16, .13, .12], Math.sin(a) * flat * v, up * v, Math.cos(a) * flat * v, rr(.6, 2));
+    }
+  });
+  jolt(3 * clamp(1.5 - Math.hypot(P.x - x, P.y - y, P.z - z) / 120, .3, 1), .16); sfx(1, 120, 2);
+}
+function drawBlasts(time) {
+  for (const b of blasts) {
+    const t = clock - b.at;
+    if (t < 0 || t > BLAST_TIME) continue;
+    const k = t / BLAST_TIME, grow = 1 - (1 - Math.min(1, t / .45)) ** 3, r = b.r * grow;
+    if (t < .18) { const c = 12 * (1 - t / .18) + 3; push(b.x, b.y + 1, b.z, 3, c, c, c, time * 9, [1, 1, .9], time * 7); }
+    if (t < .9) {                                            // the fireball, thinning as it swells
+      const thin = 1 - t / .9;
+      for (let i = 0; i < 130; i++) {
+        const up = 1 - 2 * (i + .5) / 130, flat = Math.sqrt(1 - up * up), a = i * 2.39996 + t * 2, q = r * (i % 4 ? 1 : .6), y = b.y + up * q, size = 4.2 * thin + .3;
+        if (y > 0) push(b.x + Math.sin(a) * flat * q, y, b.z + Math.cos(a) * flat * q, 3, size, size, size, a, i % 4 === 0 ? [1, .95, .6] : i % 2 ? [1, .5, .06] : [.95, .2, .03], a * 2);
+      }
+    }
+    const wide = 6 + 44 * Math.min(1, t / .8), floor = Math.max(.3, Math.min(b.y, 2));
+    if (t < .8) for (let i = 0; i < 56; i++) {               // shock ring
+      const a = i / 56 * 6.283;
+      push(b.x + Math.sin(a) * wide, floor, b.z + Math.cos(a) * wide, 3, wide * .11, 1.4 * (1 - t / .8), .8, a, [1, .8, .4]);
+    }
+    for (let i = 0; i < 26; i++) {                           // smoke column with a spreading head
+      const h = i / 25, a = i * 2.4 + t, head = i > 17, out = head ? 5 + 9 * k : 1.5, size = (head ? 6.5 : 4) * (1 - k * k) * grow;
+      if (size > .1) push(b.x + Math.sin(a) * out, b.y + (head ? 1 : h) * (8 + 26 * k) + (head ? Math.sin(a * 3) * 2 : 0), b.z + Math.cos(a) * out, k < .25 ? 3 : 0, size, size, size, a,
+        k < .25 ? [1, .55 - k, .1] : [.2, .17, .16], a * .6);
+    }
+  }
+}
+// ── drawing him and his gear ──
+const HATYELLOW = [1, .75, .05], OVERALL = [.12, .24, .52], VEST = [1, .42, .04], TOOLRED = [.72, .08, .07], STEELGREY = [.56, .6, .66], GUNMETAL2 = [.17, .18, .22], SHIELDBLUE = [.25, .7, 1];
+function drawBuilder(v, time) {
+  const m = v.move, hs = Math.hypot(v.vx || 0, v.vz || 0), run = v.grounded && hs > 1.5, planted = m === 'cannon', low = planted ? .35 : 0;
+  const yaw = v.yaw, sy = Math.sin(yaw), cy = Math.cos(yaw), flash = v.hurtT > 0, col = c => flash ? [1, .9, .8] : c;
+  const at = (side, up, fwd) => [v.x + side * cy + fwd * sy, v.y + up, v.z - side * sy + fwd * cy];
+  const box = (side, up, fwd, w, h, d, c, mat = 0, pitch = 0) => { const p = at(side, up, fwd); push(p[0], p[1], p[2], mat, w, h, d, yaw, col(c), pitch); };
+  const limb = (a, b, w, h, c) => beamBox(a, b, w, h, col(c));
+  for (const side of [-1, 1]) {                              // short legs, big boots
+    const swing = run ? Math.sin(v.phase) * side * .45 : v.grounded ? planted ? side * .35 : 0 : .25;
+    const hip = at(side * .17, .85 - low, 0), foot = at(side * .2, .14 + (run ? Math.max(0, -side * Math.cos(v.phase)) * .3 : 0), swing);
+    limb(hip, foot, .24, .26, OVERALL); box(side * .2, .12, swing + .08, .28, .22, .42, GUNMETAL2);
+  }
+  box(0, 1.2 - low, 0, .62, .72, .36, OVERALL);
+  box(0, 1.34 - low, .02, .66, .4, .4, VEST); box(0, 1.34 - low, .23, .12, .4, .02, HATYELLOW, 3);
+  box(0, .9 - low, 0, .68, .14, .42, GUNMETAL2); box(-.26, .84 - low, .24, .14, .24, .1, STEELGREY);       // tool belt
+  box(0, 1.28 - low, -.34, .5, .42, .28, TOOLRED); box(0, 1.54 - low, -.34, .26, .08, .08, STEELGREY);     // the toolbox on his back
+  box(0, 1.78 - low, 0, .38, .38, .38, [.86, .63, .46]);
+  for (const side of [-1, 1]) box(side * .1, 1.82 - low, .2, .07, .06, .02, GUNMETAL2);
+  box(0, 2.01 - low, 0, .5, .18, .5, HATYELLOW); box(0, 2.12 - low, 0, .34, .1, .34, HATYELLOW); box(0, 1.95 - low, .26, .5, .05, .16, HATYELLOW);
+  const swing = m === 'wrench' ? clamp((v.t || 0) / .24, 0, 1) : 0;
+  for (const side of [-1, 1]) {
+    const top = at(side * .4, 1.5 - low, 0);
+    let hand = planted ? at(side * .38, 1.5 - low, .6) : side > 0 ? at(-.42, 1.22 - low, .45) : at(.44, .95 - low, run ? -Math.sin(v.phase) * .3 : .08);
+    if (side < 0 && m === 'wrench') hand = at(.5 - swing * .8, 2.1 - swing * 1.1, .35 + Math.sin(swing * 3.14) * .55);
+    limb(top, hand, .17, .17, side > 0 ? VEST : OVERALL); push(...hand, 0, .18, .18, .18, yaw, col(GUNMETAL2));
+    if (side < 0 && m === 'wrench') {                        // the big spanner
+      const tip = at(.55 - swing * 1.5, 2.8 - swing * 2.2, .5 + Math.sin(swing * 3.14) * 1.1);
+      limb(hand, tip, .1, .1, STEELGREY); push(...tip, 0, .34, .34, .16, yaw, col(STEELGREY));
+      push(...tip, 0, .14, .14, .2, yaw, col(GUNMETAL2));
+    }
+  }
+  if (!planted) { box(-.42, 1.26 - low, .66, .18, .24, .46, HATYELLOW); box(-.42, 1.28 - low, .98, .08, .08, .24, STEELGREY); box(-.42, 1.08 - low, .6, .1, .2, .12, GUNMETAL2); return; }
+  // the cannon assembles itself piece by piece
+  const k = clamp((v.t || 0) / CANNON_BUILD, 0, 1), aimed = v.tilt || 0, tilt = Math.max(aimed, -.45), cp = Math.cos(tilt);
+  const drop = i => (1 - clamp(k * 6 - i, 0, 1)) * 8;        // each part flies in from above
+  const part = (i, a, b, w, h, c, mat = 0) => { if (k * 6 > i) beamBox([a[0], a[1] + drop(i), a[2]], [b[0], b[1] + drop(i), b[2]], w, h, col(c), mat); };
+  for (const side of [-1, 1]) {
+    part(0, at(side * .5, .25, -.2), at(side * 2.1, .12, -1.5), .4, .3, GUNMETAL2);
+    part(0, at(side * .5, .25, .4), at(side * 2.1, .12, 1.7), .4, .3, GUNMETAL2);
+    part(1, at(side * .85, .3, .1), at(side * .75, 2.3, .3), .35, .8, TOOLRED);
+  }
+  const barrel = d => at(0, 2.45 + Math.sin(tilt) * d, .3 + cp * d);
+  part(2, barrel(-1), barrel(1.4), 1.2, 1.1, GUNMETAL2);
+  part(3, barrel(1.4), barrel(3.8), .8, .8, STEELGREY);
+  for (const d of [1.5, 2.6, 3.7]) part(4, barrel(d), barrel(d + .22), 1.05, 1.05, HATYELLOW);
+  part(5, barrel(-1.3), barrel(-1), .8, .8, VEST, 3);
+  if (k < 1) return;
+  push(...barrel(4.15), 3, .7 + Math.sin(time * 12) * .2, .7, .7, time * 5, VEST, time * 7);
+  for (let d = 7; d < 60; d += 3) {                           // where the shell is going
+    const p = at(0, 2.45 + Math.sin(aimed) * d, .3 + Math.cos(aimed) * d);
+    if (p[1] > v.y - 40 && p[1] > .2) push(p[0], p[1], p[2], 3, .22, .22, 1.1, yaw, [1, .25, .15], -aimed);
+  }
+}
+function drawGear(turrets, mines, dome, overclocked, time) {
+  for (const t of (turrets || []).slice(0, TURRETS)) {
+    if (!t || !Number.isFinite(t.x)) continue;
+    const s = Math.sin(t.yaw), c = Math.cos(t.yaw), hot = overclocked || t.boost > 0;
+    for (let i = 0; i < 3; i++) { const a = t.yaw + i * 2.094; beamBox([t.x, t.y + 1, t.z], [t.x + Math.sin(a) * .8, t.y, t.z + Math.cos(a) * .8], .16, .16, GUNMETAL2); }
+    push(t.x, t.y + 1.45, t.z, 0, .8, .62, .95, t.yaw, HATYELLOW);
+    push(t.x - s * .2, t.y + 1.86, t.z - c * .2, 3, .22, .18, .22, time * (hot ? 14 : 3), hot ? [1, .2, .1] : [.3, 1, .4]);
+    for (const side of [-.2, .2]) push(t.x + s * .8 + c * side, t.y + 1.45, t.z + c * .8 - s * side, hot ? 3 : 0, .14, .14, .75, t.yaw, hot ? VEST : STEELGREY);
+    push(t.x, t.y + 2.2, t.z, 3, 1.1 * clamp(t.hp / TURRET_HP, 0, 1), .1, .08, cam.yaw, [.4, 1, .45]);
+    if (t.flash > 0 && Array.isArray(t.to)) beamBox([t.x + s * 1.2, t.y + 1.45, t.z + c * 1.2], t.to, .12, .12, [1, .85, .3], 3);
+  }
+  for (const n of (mines || []).slice(0, MINES)) {
+    if (!n || !Number.isFinite(n.x)) continue;
+    push(n.x, n.y + .14, n.z, 0, .95, .26, .95, .78, GUNMETAL2); push(n.x, n.y + .14, n.z, 0, .95, .24, .95, 0, TOOLRED);
+    push(n.x, n.y + .34, n.z, 3, .22, .16, .22, 0, n.arm > 0 ? STEELGREY : Math.sin(time * 9) > 0 ? [1, .12, .2] : VEST);
+  }
+  if (!dome || !Number.isFinite(dome.x)) return;
+  const weak = clamp(dome.hp / DOME_HP, .15, 1);
+  for (let i = 0; i < 40; i++) {                             // the rim on the ground
+    const a = i / 40 * 6.2832;
+    push(dome.x + Math.sin(a) * DOME_R, dome.y + .15, dome.z + Math.cos(a) * DOME_R, 3, 1.3, .2, .2, a, SHIELDBLUE);
+  }
+  for (let i = 0; i < 90; i++) {                             // a lattice of small plates, thinner as it weakens
+    const up = (i + .5) / 90, ring = Math.sqrt(1 - up * up), a = i * 2.39996 + time * .4, size = .24 * weak + .08;
+    push(dome.x + Math.sin(a) * ring * DOME_R, dome.y + up * DOME_R, dome.z + Math.cos(a) * ring * DOME_R, 3, size, size * .5, .08, a, i % 9 ? SHIELDBLUE : [.85, 1, 1], -Math.asin(up));
+  }
+}
+function drawBuildPlayer(time) {
+  const m = P.cm;
+  drawBuilder({ x: P.x, y: P.y, z: P.z, vx: P.vx, vz: P.vz, yaw: m?.name === 'cannon' ? m.aim : P.yaw, phase: P.phase, grounded: P.grounded || !!P.wall,
+    hurtT: P.hurtT - .2, move: m?.name || '', t: m ? m.t : 0, tilt: m?.tilt }, time);
+  drawGear(P.turrets, P.mines, P.dome, P.ocT > 0, time);
+}
+
 // ───────────────────────── FIREBOI: the dual-sword rival ─────────────────────────
 const E = { max: 900 };
 let pvp = null;                           // the online match, when there is one
@@ -3413,6 +3723,7 @@ let pvp = null;                           // the online match, when there is one
 const WINS = 3, PICK_TIME = 30;
 // [id, name, what it does]. Where two fighters share an id, it works the same way for both.
 const UPGRADES = {
+  build: [],
   ninja: [['power', 'Sharpened Steel', 'All your damage +10%'], ['dash', 'Extra Step', 'One extra mid-air dash'], ['kindle', 'Head Start', 'Begin each round with 35% ultimate'], ['tough', 'Padded Wraps', 'Take 12% less damage']],
   civ: [],
   hero: [['power', 'Whetted Sickle', 'All your damage +10%'], ['dash', 'Spare Chain', 'One extra mid-air dash'], ['kindle', 'Head Start', 'Begin each round with 35% ultimate'], ['tough', 'Padded Wraps', 'Take 12% less damage']],
@@ -3549,6 +3860,14 @@ const ROSTER = {
       ['KeyF', 'Vortex Orb', 'Spin up a ball of wind and drive it into them'], ['KeyG', 'Shuriken fan', 'Five blades in a spread'],
       ['KeyT', 'Shadow Clone', 'Up to two copies that chase your rival. Frail and weak'], ['KeyZ', 'Smoke Step', 'Vanish and come out behind them'],
       ['KeyQ', 'Tempest Star', 'Ultimate: a giant wind shuriken that bursts into a storm of blades']] },
+  build: { name: 'BUILDBOI', role: 'Field engineer · Kaiju mode only', raidOnly: true, stats: [3, 3, 4, 3], speed: 1, jump: 1, armor: .8, power: 1.5, hp: 1100, netHp: 1100, size: .85, deal: 1.2, camH: 3, camD: 7.5, tempo: 1,
+    desc: 'Brought his whole toolbox. Also a cannon.',
+    moves: [['mouse0', 'Rivet Gun', 'Hold to fire'], ['mouse2', 'Wrench', 'A heavy swing. Hit your own turret or shield to repair it; a repaired turret fires faster for a moment'],
+      ['KeyF', 'Turret', 'Shoots the nearest monster. Two at most: a third replaces the oldest. Monsters can wreck them'],
+      ['KeyG', 'Shield Generator', 'A dome that stops spit and atom breath for anyone inside until it breaks'],
+      ['KeyZ', 'Mine', 'Goes off under a monster. You carry three; one comes back every 8 s'],
+      ['KeyR', 'Overclock', 'Turrets fire twice as fast for 6 s'],
+      ['KeyQ', 'Siege Cannon', 'Ultimate: plant, aim anywhere and fire two tower-levelling shells. Half damage taken']] },
 };
 const LABELS = {
   ninja: { combo: 'TAIJUTSU', wave: 'KUNAI', dash: 'VORTEX ORB', blink: 'SMOKE STEP', clone: 'SHADOW CLONE', tempest: 'TEMPEST STAR' },
@@ -3723,7 +4042,8 @@ function hurtPlayer(dmg, fx, fz, knock = 18) {
   }
   P.hp -= loss; P.iframe = .55; P.hurtT = .35;
   const dx = P.x - fx, dz = P.z - fz, d = Math.hypot(dx, dz) || 1;
-  const steady = who === 'brute';
+  const planted = who === 'build' && P.cm?.name === 'cannon', steady = who === 'brute' || planted;
+  if (planted) { P.hp += loss * .5; knock = 0; }
   if (!steady || who === 'brute' && dmg >= 22 && !(P.titan > 0)) { dropChain(false); P.spin = P.cm = P.cross = P.orbit = P.guill = P.meteor = P.wall = null; P.dive = P.slide = false; }
   if (steady) knock *= P.titan > 0 ? 0 : .35;
   if (who === 'brute' && P.titan > 0) { P.hp += loss * .5; }          // a titan takes half
@@ -4518,6 +4838,7 @@ function drawGunnerPlayer(time) {
 }
 
 function drawModel(kind, v, time, mirror) {
+  if (kind === 'build') return drawBuilder(v, time);
   if (kind === 'ninja') {                                      // the computer's moves, in his poses
     const move = { wave: 'throw', dash: 'core' }[v.move] || v.move, n = Math.min(3, v.t / .1875 | 0);
     return drawNinja({ ...v, move, n, t: move === 'combo' ? v.t % .1875 : move === 'core' ? v.state === 'wind' ? v.t * .5 : .3 + v.t : move === 'tempest' ? v.state === 'wind' ? v.t * .75 : .8 : v.t }, time);
@@ -4536,7 +4857,7 @@ function drawStars(x, y, z, time) {
 function drawEnemy(time, alpha) {
   if (remoteDrawing) return;
   if (P.death) deathPose(1, { x: drawnAt[0], y: drawnAt[1], z: drawnAt[2], yaw: P.yaw }, P.death, time);   // only my body is drawn so far
-  const top = { ninja: 2.9, civ: 2.4, hero: 2.7, cinder: 3.9, brute: 4.7, halo: 3.3, slash: 3.3, shoot: 3.2 };
+  const top = { build: 2.9, ninja: 2.9, civ: 2.4, hero: 2.7, cinder: 3.9, brute: 4.7, halo: 3.3, slash: 3.3, shoot: 3.2 };
   if (!E.dead && E.dazed > 0) drawStars(E.x, E.y + top[foe], E.z, time);
   if (P.stunT > 0) drawStars(P.x, P.y + top[who], P.z, time);
   if (gameType !== 'duel') { if (coop) drawRemote(time, coop, coop.ally, coop.kind); return drawBeasts(time); }
@@ -4870,6 +5191,12 @@ function drawEnemyEffects(time) {
     }
   }
   else if (w.kind === 'flash') push(...w.p, 3, .5, .5, .5, w.life * 20, [1, 1, .9], w.life * 14);
+  else if (w.kind === 'ball') {
+    const speed = Math.hypot(...w.v) || 1, d = w.v.map(v => v / speed), back = k => w.p.map((v, i) => v - d[i] * k);
+    push(...w.p, 3, 2.6, 2.6, 2.6, time * 11, [1, .95, .75], time * 8); push(...w.p, 3, 3.4, .5, 3.4, time * 14, [1, .45, .05]); push(...w.p, 3, .5, 3.4, 3.4, time * 9, [1, .45, .05]);
+    const tail = Math.min(26, (w.age || 0) * speed);
+    for (let i = 0; i < 9; i++) { const k = tail * (i + .5) / 9, size = 2 * (1 - i / 10); push(...back(k), 3, size, size, size, i + time * 6, [1, .8 - i * .08, .25 - i * .025], i * 2); }
+  }
   else if (w.kind === 'arc') {                                // a pale crescent
     for (let i = -4; i <= 4; i++) {
       const a = i * .24, side = Math.sin(a) * 3.2, up = i * .22, back = (1 - Math.cos(a)) * 3.2;
@@ -5620,7 +5947,7 @@ function buildFallers() {
 
 function buildDynamic(time) {
   buildScene(time);
-  if (!preview) { drawRubble(fxDt); drawGashes(); drawCutMarks(time); }
+  if (!preview) { drawRubble(fxDt); drawGashes(); drawBlasts(time); drawCutMarks(time); }
   drawFlames();
 }
 function buildScene(time) {
@@ -5631,7 +5958,7 @@ function buildScene(time) {
     return;
   }
   if (who !== 'hero') {
-    if (who === 'ninja') drawNinjaPlayer(time); else if (who === 'civ') drawCivPlayer(time); else if (who === 'cinder') drawCinderPlayer(time); else if (who === 'slash') drawGalPlayer(time); else if (who === 'shoot') drawGunnerPlayer(time); else if (who === 'halo') drawHaloPlayer(time); else drawBrutePlayer(time);
+    if (who === 'build') drawBuildPlayer(time); else if (who === 'ninja') drawNinjaPlayer(time); else if (who === 'civ') drawCivPlayer(time); else if (who === 'cinder') drawCinderPlayer(time); else if (who === 'slash') drawGalPlayer(time); else if (who === 'shoot') drawGunnerPlayer(time); else if (who === 'halo') drawHaloPlayer(time); else drawBrutePlayer(time);
     for (const t of thrown) push(t.p[0], t.p[1], t.p[2], 0, 2.6, 2.2, 2.6, t.spin * .7, t.color, t.spin);
     if (P.held?.type === 'rock') push(...holdPoint(), 0, 2.8, 2.3, 2.7, P.yaw, P.held.color);
     drawEnemy(time, drawAlpha); drawEnemyEffects(time); return;
@@ -5767,7 +6094,7 @@ function setView(eye, f, roll, fov, time, aspect, focus) {
 }
 // frame a fighter so he stands at screen position ndc (-1 left … 1 right)
 function previewCamera(time, aspect) {
-  const [d, mid] = { ninja: [6, 1.25], civ: [8.2, 1.4], hero: [5.4, 1.2], cinder: [8.2, 1.85], brute: [11.6, 1.9], halo: [7.8, 1.7], slash: [8.2, 1.4], shoot: [6, 1.3] }[preview.kind], fov = 42;
+  const [d, mid] = { build: [6.4, 1.25], ninja: [6, 1.25], civ: [8.2, 1.4], hero: [5.4, 1.2], cinder: [8.2, 1.85], brute: [11.6, 1.9], halo: [7.8, 1.7], slash: [8.2, 1.4], shoot: [6, 1.3] }[preview.kind], fov = 42;
   const f = norm([0, -.04, 1]), r = norm(cross(f, [0, 1, 0])), side = preview.ndc * d * Math.tan(fov * Math.PI / 360) * aspect;
   setView([0, 1, 2].map(i => [0, mid, 0][i] - f[i] * d - r[i] * side), f, 0, fov, time, aspect, [0, 0, 0]);
 }
@@ -6022,14 +6349,14 @@ function flushDebris() {
 
 function resetWorld(keepCity) {
   if (!keepCity) { genCity(); gashes = []; craters.fill(0); }
-  initLife(); resetPlayer(); fallers = []; resetEnemy(); history = []; popup.t = 0; hitStop = 0; thrown.length = 0; debrisQueue.length = 0; truce.t = 0;
+  initLife(); resetPlayer(); fallers = []; blasts = []; resetEnemy(); history = []; popup.t = 0; hitStop = 0; thrown.length = 0; debrisQueue.length = 0; truce.t = 0;
   device.queue.writeBuffer(partBuf, 0, new Float32Array(NDEB * 12));
   debrisLive = 0;
 }
 
 let dusk = 0, drawnAt = [0, 0, 0];
 // the ultimates, as moves (theirs and the computer's): Reaper Sphere and the railgun are flags of their own
-const ULT_MOVES = new Set(['inferno', 'titan', 'ragdoll', 'flare', 'horizon', 'sphere', 'rail', 'tempest']);
+const ULT_MOVES = new Set(['inferno', 'titan', 'ragdoll', 'flare', 'horizon', 'sphere', 'rail', 'tempest', 'cannon']);
 function render(dt, time, alpha = 1) {
   // any ultimate darkens the world: mine, the computer's, or the other player's
   const ulting = s => !!s && (ULT_MOVES.has(s.cm?.name) || !!s.storm || !!s.rail || !!s.drive || s.inferno > 0 || s.titan > 0);
@@ -6091,7 +6418,7 @@ const PEER_LIB = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';   // only 
 const LOCAL_NET = new URLSearchParams(location.search).get('net') === 'local';   // two tabs on one computer, for testing
 // the parts of a fighter the other side needs in order to draw them
 const SHARED = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'phase', 'grounded', 'h', 'wall', 'charge', 'glide', 'dive', 'dash', 'slide', 'mantle', 'kick', 'meteor', 'orbit',
-  'chain', 'storm', 'cross', 'guill', 'whirl', 'act', 'punch', 'slashT', 'slashSide', 'carving', 'holding', 'lash', 'reel', 'spin', 'cm', 'leapCharge', 'leaping', 'flying', 'beam', 'reelBlock', 'rail', 'railBeam', 'drive', 'yell', 'look', 'clones', 'inferno', 'titan', 'hurtT', 'style', 'hp', 'pad', 'trap', 'gun', 'shield'];
+  'chain', 'storm', 'cross', 'guill', 'whirl', 'act', 'punch', 'slashT', 'slashSide', 'carving', 'holding', 'lash', 'reel', 'spin', 'cm', 'leapCharge', 'leaping', 'flying', 'beam', 'reelBlock', 'rail', 'railBeam', 'drive', 'yell', 'look', 'clones', 'inferno', 'titan', 'hurtT', 'style', 'hp', 'pad', 'trap', 'gun', 'shield', 'turrets', 'mines', 'dome', 'ocT'];
 let link = null, netStatus = '', joinCode = '';
 function setStatus(text) { netStatus = text; const el = $('netstatus'); if (el) el.textContent = text; }
 const netSend = msg => { try { link?.send(msg); } catch {} };
@@ -6169,7 +6496,7 @@ function linkDown(why) {
 function linkUp(api, hosting) {
   link = api;
   setStatus('Connected. Starting…');
-  netSend({ t: 'hello', v: PROTO, kind: pickWho, hosting, cd: !!settings.cooldowns, bo: !!settings.bo5, rb: !!settings.rebuild, co: !!settings.coop });
+  netSend({ t: 'hello', v: PROTO, kind: pickWho, hosting, cd: !!settings.cooldowns, bo: !!settings.bo5, rb: !!settings.rebuild, co: !!(settings.coop || ROSTER[pickWho].raidOnly) });
 }
 
 function startPvp(theirKind, hosting) {
@@ -6204,7 +6531,11 @@ function onNet(m) {
   if (m.t === 'hello') {
     if (m.v !== PROTO) return setStatus('The two of you are running different versions. Both refresh the page.');
     if (!Object.keys(ROSTER).includes(m.kind) || net()) return;
-    if (m.hosting ? m.co : settings.coop) {                  // the host decides what we are playing
+    const together = m.hosting ? !!m.co : !!(settings.coop || ROSTER[pickWho].raidOnly);
+    if (!together && (ROSTER[m.kind].raidOnly || ROSTER[pickWho].raidOnly)) {
+      netClose(); return setStatus('BUILDBOI only plays Kaiju co-op. The host needs to pick that mode.');
+    }
+    if (together) {                                          // the host decides what we are playing
       startCoop(m.kind, !m.hosting);
       coop.cooldowns = m.hosting ? !!m.cd : !!settings.cooldowns;
       return;
@@ -6221,7 +6552,7 @@ function onNet(m) {
   if (coop) return coopNet(m);
   if (!pvp) return;
   if (m.t === 'pick') {                                       // they changed fighter
-    if (!ROSTER[m.kind] || pvp.bo5) return;
+    if (!ROSTER[m.kind] || ROSTER[m.kind].raidOnly || pvp.bo5) return;
     swapMatch(who, m.kind);
     if (screen === 'pause') show('pause');
     return;
@@ -6475,7 +6806,7 @@ const btn = (label, act, extra = '') => `<button class="wide ${extra}" data-act=
 function selectScreen(which) {
   const solo = which === 'who' && !online && pickType !== 'duel';
   const pick = which === 'who' ? pickWho : which === 'swap' ? swapPick : pickFoe, r = ROSTER[pick];
-  const cards = Object.keys(ROSTER).filter(k => !ROSTER[k].secret || settings.secret).map(k => `<button class="card ${k === pick ? 'sel' : ''}" data-act="card" data-id="${k}"><img alt="" src="${thumbs[k] || ''}">${ROSTER[k].name}</button>`).join('');
+  const cards = Object.keys(ROSTER).filter(k => (!ROSTER[k].secret || settings.secret) && (!ROSTER[k].raidOnly || which === 'who' && (online || pickType === 'kaiju'))).map(k => `<button class="card ${k === pick ? 'sel' : ''}" data-act="card" data-id="${k}"><img alt="" src="${thumbs[k] || ''}">${ROSTER[k].name}</button>`).join('');
   const stats = ['Power', 'Speed', 'Reach', 'Toughness'].map((n, i) => `<div class="stat"><span>${n}</span>${[1, 2, 3, 4, 5].map(v => `<i class="${v <= r.stats[i] ? 'on' : ''}"></i>`).join('')}</div>`).join('');
   const moves = r.moves.map(([a, name, what]) => `<div class="mv"><b>${bound(a)}</b><div>${name}<small>${what}</small></div></div>`).join('');
   return `<div class="pane left"><h2>${which === 'foe' ? 'CHOOSE YOUR RIVAL' : 'CHOOSE YOUR FIGHTER'}</h2>
@@ -6494,8 +6825,8 @@ function swapMatch(mine, theirs) {
 const SCREENS = {
   swap: () => selectScreen('swap'),
   mp: () => `<div class="pane center"><h2>PLAY ONLINE</h2><p class="sub">You are ${ROSTER[pickWho].name}. One of you hosts, the other types the code.</p>
-    <div class="row"><span>Mode (the host decides)</span><button data-act="coop">${settings.coop ? 'Kaiju co-op' : '1v1 duel'}</button></div>
-    ${settings.coop ? '<p class="sub">Both of you against the monsters: three waves, then BIG BOI. If you go down you get back up after ten seconds, unless you are both down.</p>' : `<div class="row"><span>Match (the host decides)</span><button data-act="rounds">${settings.bo5 ? 'Best of 5, with upgrades' : 'Endless'}</button></div>`}
+    <div class="row"><span>Mode (the host decides)</span><button data-act="coop" ${ROSTER[pickWho].raidOnly ? 'disabled' : ''}>${settings.coop || ROSTER[pickWho].raidOnly ? 'Kaiju co-op' : '1v1 duel'}</button></div>
+    ${settings.coop || ROSTER[pickWho].raidOnly ? '<p class="sub">Both of you against the monsters: three waves, then BIG BOI. If you go down you get back up after ten seconds, unless you are both down.</p>' : `<div class="row"><span>Match (the host decides)</span><button data-act="rounds">${settings.bo5 ? 'Best of 5, with upgrades' : 'Endless'}</button></div>`}
     ${btn('Host a game', 'host', 'go')}
     <div class="row"><input id="code" maxlength="8" placeholder="ROOM CODE" value="${joinCode}" autocomplete="off" style="font:inherit;text-transform:uppercase;letter-spacing:3px;padding:9px;border-radius:8px;border:1px solid #6fb7ff44;background:#16213a;color:#fff"><button data-act="join">Join</button></div>
     <p id="netstatus" style="min-height:3em;color:#ffd25a">${netStatus}</p>
@@ -6634,7 +6965,7 @@ function trySecret(id) {
 const ACT = {
   new() { online = false; pickType = 'duel'; pickWho = 'hero'; show('who'); },
   kaiju() { online = false; pickType = 'kaiju'; show('who'); },
-  roam() { online = false; pickType = 'roam'; show('who'); },
+  roam() { online = false; pickType = 'roam'; if (ROSTER[pickWho].raidOnly) pickWho = 'hero'; show('who'); },
   multi() { online = true; pickType = 'duel'; netStatus = ''; show('who'); },
   coop() { joinCode = $('code').value; settings.coop = !settings.coop; applySettings(); show('mp'); },
   raidAgain() { if (coop) { if (!coop.hosting) return; netSend({ t: 'again' }); } raidAgain(); },
@@ -6824,7 +7155,7 @@ function frame(now) {
   $('meter').firstChild.style.width = (who === 'halo' ? P.sun : P.empower > 0 ? 100 : P.heat) + '%';
   $('meter').firstChild.style.background = who === 'halo' ? (P.sun < 25 ? '#c96a20' : '#ffd23a') : P.empower > 0 ? '#fff0b0' : '#ff5a1f';
   $('style').className = P.style >= 100 ? 'full' : '';
-  $('style').lastChild.textContent = (who === 'shoot' ? (P.gun ? 'SHOTGUN · ' : 'RIFLE · ') + (P.reload > 0 ? 'RELOADING · ' : 'AMMO ' + P.ammo + ' · ') : '') + (P.style >= 100 ? 'ULT READY · PRESS ' + bound('KeyQ').toUpperCase() : 'ULT ' + Math.floor(P.style) + '%');
+  $('style').lastChild.textContent = (who === 'shoot' ? (P.gun ? 'SHOTGUN · ' : 'RIFLE · ') + (P.reload > 0 ? 'RELOADING · ' : 'AMMO ' + P.ammo + ' · ') : who === 'build' ? 'MINES ' + P.mineStock + ' · ' : '') + (P.style >= 100 ? 'ULT READY · PRESS ' + bound('KeyQ').toUpperCase() : 'ULT ' + Math.floor(P.style) + '%');
   $('pop').textContent = popup.t > 0 ? popup.text : '';
   $('pop').className = popup.gold ? 'gold' : '';
   if (gameType === 'duel') duelHud(); else raidHud();
@@ -6856,7 +7187,7 @@ window.game = {
   chooseFighter(name) { setMatch(name, 'cinder'); }, get dyn() { return dynCount; }, E, get waves() { return waves; }, setFighting(v) { fighting = v; }, startMove, damageEnemy,
   get buildings() { return buildings; },
   sim(seconds) { for (let t = 0; t < seconds; t += STEP) { step(STEP); updateCollapse(STEP); updateLife(STEP); } },
-  startSolo, raid, get coop() { return coop; }, get gameType() { return gameType; }, hurtPlayer, hurtBeast, updateLife, get cars() { return cars; }, get civs() { return civs; }, get lifeBoxes() { return lifeCount; },
+  startSolo, raid, domes, get coop() { return coop; }, get gameType() { return gameType; }, hurtPlayer, hurtBeast, updateLife, get cars() { return cars; }, get civs() { return civs; }, get lifeBoxes() { return lifeCount; },
 };
 </script>
 </body>
