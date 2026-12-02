@@ -396,9 +396,16 @@ function aimEntity(look) {
   if (!E.dead && !E.huge) test('rival', E, 1.6, 2.4);
   for (const c of cars) if (!c.held) test('car', c, 1, 2.2);
   for (const p of civs) if (!p.held && !p.dead) test('civ', p, 1, 1.4);
+  if (gameType === 'kaiju') for (const m of raid.mobs) {            // a giant is hooked on its body, wherever the line first enters it
+    if (!m.huge || m.dead) continue;
+    for (let t = 0; t <= RANGE && !(best && t > best.t); t += 1) {
+      const x = o[0] + look[0] * t, y = o[1] + look[1] * t, z = o[2] + look[2] * t;
+      if (y >= m.y && y <= m.y + m.h && Math.hypot(x - m.x, z - m.z) < m.r) { best = { type: 'beast', o: m, t, up: 0, rel: [x - m.x, y - m.y, z - m.z] }; break; }
+    }
+  }
   return best;
 }
-const entityPoint = e => [e.o.x, (e.o.y || 0) + e.up, e.o.z];
+const entityPoint = e => e.rel ? [e.o.x + e.rel[0], e.o.y + e.rel[1], e.o.z + e.rel[2]] : [e.o.x, (e.o.y || 0) + e.up, e.o.z];
 
 // Whatever you point at is what gets hooked. A swing point is only chosen for you when aiming at open air.
 function findAnchor() {
@@ -423,7 +430,7 @@ function fireChain() {
   P.chain = { a, ent, t: 0, dur: Math.hypot(a[0] - P.x, a[1] - P.y, a[2] - P.z) / 600 + .01, attached: false, zip: false, len: 0,
     // on the ground only a hook overhead swings you; in the air any hook into a building that is not below you does.
     // People, cars, the street and anything below stay slack, for reeling in
-    slack: !!ent || (P.grounded ? a[1] < P.y + 4 : a[1] < Math.max(6, P.y - 2)) };
+    slack: (!!ent && !ent.rel) || (P.grounded ? a[1] < P.y + 4 : a[1] < Math.max(6, P.y - 2)) };
   P.lash = P.reel = null; P.dive = false; P.glide = false; P.yaw = cam.yaw;
   sfx(.25, 2600, .15);
 }
@@ -465,7 +472,7 @@ function updateChain(dt) {
   if (!keys.has('mouse2')) return dropChain(true);
   if (pressed.has('KeyR')) c.wantReel = true;              // pressed while the blade is still flying counts
   if (c.ent) {
-    if (c.ent.type === 'rival' && E.dead) return dropChain(false);
+    if (c.ent.type === 'rival' && E.dead || c.ent.rel && c.ent.o.dead) return dropChain(false);
     c.a = entityPoint(c.ent);
     if (Math.hypot(c.a[0] - P.x, c.a[1] - P.y, c.a[2] - P.z) > RANGE + 25) return dropChain(false);
   } else if (!hitPoint(...c.a, .6)) return dropChain(false);      // what it was stuck in got destroyed
@@ -7214,7 +7221,7 @@ window.game = {
   chooseFighter(name) { setMatch(name, 'cinder'); }, get dyn() { return dynCount; }, E, get waves() { return waves; }, setFighting(v) { fighting = v; }, startMove, damageEnemy,
   get buildings() { return buildings; },
   sim(seconds) { for (let t = 0; t < seconds; t += STEP) { step(STEP); updateCollapse(STEP); updateLife(STEP); } },
-  startSolo, raid, domes, get coop() { return coop; }, get gameType() { return gameType; }, hurtPlayer, hurtBeast, updateLife, get cars() { return cars; }, get civs() { return civs; }, get lifeBoxes() { return lifeCount; },
+  startSolo, raid, domes, findAnchor, get coop() { return coop; }, get gameType() { return gameType; }, hurtPlayer, hurtBeast, updateLife, get cars() { return cars; }, get civs() { return civs; }, get lifeBoxes() { return lifeCount; },
 };
 </script>
 </body>
