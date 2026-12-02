@@ -450,7 +450,7 @@ function aimEntity(look) {
     if (Math.hypot(d[0] - look[0] * t, d[1] - look[1] * t, d[2] - look[2] * t) < radius) best = { type, o: obj, t, up };
   };
   if (!E.dead && !E.huge) test('rival', E, 1.6, 2.4);
-  for (const c of cars) if (!c.held) test('car', c, 1, 2.2);
+  for (const c of cars) if (!c.held && !c.hidden) test('car', c, 1, 2.2);
   for (const p of civs) if (!p.held && !p.dead) test('civ', p, 1, 1.4);
   if (gameType === 'kaiju') for (const m of raid.mobs) {            // a giant is hooked on its body, wherever the line first enters it
     if (!m.huge || m.dead) continue;
@@ -1355,6 +1355,10 @@ function horizonCut(x, y, z, yaw, mine) {
 // ───────── CIVILIANBOI: just a normal guy. Punches, swearing, and eventually a car ─────────
 const PUNCHES = [{ name: 'JAB', pct: 5 }, { name: 'CROSS', pct: 6 }, { name: 'HOOK', pct: 7 }, { name: 'UPPERCUT', pct: 10 }];   // % of health, against another CIVILIANBOI
 const MUAY_TIME = .46, MUAY_HIT = .19, MUAY_PCT = 12;      // the middle kick, on E: a hidden move, not in his list
+const SWITCH_TIME = .62, SWITCH_HIT = .36, SWITCH_PCT = 15;  // the switch kick, on Z: also hidden
+// per kick: how long it lasts, when it lands, the share of health off another CIVILIANBOI, knockback, street damage, and how hard it throws a car
+const KICK_MOVES = { kick: { time: MUAY_TIME, hit: MUAY_HIT, pct: MUAY_PCT, knock: 24, dmg: 2, car: 12 }, switch: { time: SWITCH_TIME, hit: SWITCH_HIT, pct: SWITCH_PCT, knock: 30, dmg: 3, car: 20 } };
+const STREET_HP = 4, KO_TIME = 9;                            // Free Roam only: what a passer-by can take, and how long they stay down
 const AI_PUNCH = .1875, PUNCH_TIME = .28, PUNCH_ULT = 5, CAR_TIME = 10, CAR_SPEED = 32, CAR_HIT = 50;
 const CUSSES = ['WHAT THE HELL!', 'HOLY SHIT!', 'FUCK OFF!', 'OH FUCK NO!', 'BULLSHIT!', 'SON OF A BITCH!', 'DAMN IT!', 'PISS OFF!', 'ARE YOU FUCKING KIDDING ME?!', 'ASSHOLE!', 'NOPE NOPE NOPE, SHIT!', 'MY FUCKING BACK!'];
 const randomLook = () => [Math.random() * SHIRTS.length | 0, Math.random() * SKINS.length | 0];
@@ -1378,8 +1382,10 @@ function civStrike(pct, knock) {
 function civActions() {
   P.atkBuf -= STEP;
   if (pressed.has('mouse2')) { P.yell = newYell(P.yell); sfx(.8, 700, .3); }
+  if (pressed.has('KeyF') && gameType === 'roam') carKey();
   if (P.drive) return;
   if (pressed.has('KeyE') && !P.cm && (P.grounded || P.y < .2)) { startCm('kick'); sfx(.3, 900, .12); P.atkBuf = 0; }
+  else if (pressed.has('KeyZ') && !P.cm && (P.grounded || P.y < .2)) { startCm('switch'); sfx(.3, 800, .14); P.atkBuf = 0; }
   if (pressed.has('mouse0')) P.atkBuf = .2;
   if (P.atkBuf > 0 && !P.cm) {
     P.atkBuf = 0;
@@ -1393,10 +1399,56 @@ function civActions() {
     say('CAR!', 1.2); dust(P.x, P.y, P.z, 30, 12); sfx(1, 300, .8);
   }
 }
+// Free Roam, CIVILIANBOI only: every blow lands on whoever is in front of him, and anyone left standing may swing back
+function beatCiv(p, dmg, fx, fz, knock) {
+  if (p.dead || p.held) return false;
+  const dx = p.x - fx, dz = p.z - fz, l = Math.hypot(dx, dz) || 1;
+  p.hp = (p.hp ?? STREET_HP) - dmg;
+  landed(dmg, p.hp <= 0, [p.x, (p.y || 0) + 1.3, p.z]);
+  if (p.hp <= 0) {                                           // out cold, no blood: they get up later as someone else
+    Object.assign(p, { dead: KO_TIME, ko: true, panic: 0, mad: 0, swing: 0, held: false, flung: false, lethal: false, yaw: Math.atan2(dx / l, dz / l), seed: Math.random() * 6.283, vx: 0, vz: 0 });
+    dust(p.x, 0, p.z, 10, 6); sfx(.4, 300, .2);
+    return true;
+  }
+  if (Math.random() < .45) p.mad = 1;                         // some take it badly
+  Object.assign(p, { flung: true, lethal: false, vx: dx / l * knock, vz: dz / l * knock, vy: 4 });
+  return true;
+}
+function streetBrawl(kick, m) {
+  const fx = Math.sin(P.yaw), fz = Math.cos(P.yaw), reach = kick ? 3.2 : 2.4;
+  const dmg = kick ? kick.dmg : m.n === 3 ? 2 : 1, knock = kick ? kick.knock * .3 : m.n === 3 ? 9 : 4;
+  const inCone = (x, z) => { const dx = x - P.x, dz = z - P.z, d = Math.hypot(dx, dz); return d < reach + 1 && (d < .9 || (dx * fx + dz * fz) / d > .3); };
+  let any = false;
+  for (const p of civs) if (!p.dead && !p.held && !p.flung && Math.abs((p.y || 0) - P.y) < 2.5 && inCone(p.x, p.z) && beatCiv(p, dmg, P.x, P.z, knock)) any = true;
+  if (kick && kick.car) for (const c of cars) if (!c.held && !c.hidden && !c.wreck && inCone(c.x, c.z)) { wreckCar(c, P.x, P.z, kick.car); any = true; }
+  if (any) { hitStop = Math.max(hitStop, .04); chargeUlt(PUNCH_ULT / ULT_PER_DAMAGE); }
+}
+// F: take the nearest car, and again to get out
+function carKey() {
+  if (P.drive) { if (P.drive.stolen) endDrive(false); return; }
+  if (P.cm || !P.grounded) return;
+  let car = null, best = 4.5;
+  for (const c of cars) { const d = Math.hypot(c.x - P.x, c.z - P.z); if (!c.held && !c.hidden && !c.wreck && d < best) { best = d; car = c; } }
+  if (!car) return;
+  car.hidden = true; car.park = null;
+  P.drive = { t: 1e9, v: 0, yaw: car.yaw, steer: 0, rest: 0, c: Math.max(0, CAR_COLORS.indexOf(car.color)), stolen: car };
+  P.x = car.x; P.z = car.z; P.yaw = car.yaw; cam.yaw = car.yaw;
+  if (Math.random() < .5) {                                    // the driver is not happy
+    const o = newCiv(car.axis);
+    Object.assign(o, { x: car.x + Math.cos(car.yaw) * 2.6, z: car.z - Math.sin(car.yaw) * 2.6, flung: true, lethal: false, vx: Math.cos(car.yaw) * 3, vz: -Math.sin(car.yaw) * 3, vy: 5, mad: 1 });
+    civs[Math.random() * civs.length | 0] = o;
+  }
+  say('CAR STOLEN', 1); sfx(.6, 500, .3);
+}
 function endDrive(crashed) {
   if (!P.drive) return;
-  const y = P.drive.yaw, paint = CAR_COLORS[P.drive.c];
+  const y = P.drive.yaw, paint = CAR_COLORS[P.drive.c], took = P.drive.stolen;
   P.drive = null;
+  if (took) {
+    took.hidden = false; took.wreck = 0; took.v = 0;
+    if (crashed) { took.park = null; took.s = (took.axis ? P.z : P.x) > 0 ? -CITY + 2 : CITY - 2; placeCar(took); }       // wrecked: a fresh one joins traffic far away
+    else { took.park = { x: P.x, z: P.z, yaw: y }; P.x += Math.cos(y) * 2.8; P.z -= Math.sin(y) * 2.8; }                // left where he got out
+  }
   dust(P.x, P.y + 1, P.z, crashed ? 50 : 20, crashed ? 18 : 8);
   if (!crashed) return;
   for (let i = 0; i < 24; i++) debris(P.x + Math.sin(y) * 2, P.y + 1, P.z + Math.cos(y) * 2, rr(.15, .45), i % 2 ? [1, .55, .1] : paint, rr(-14, 14), rr(3, 18), rr(-14, 14), rr(.5, 1.6));
@@ -1412,14 +1464,15 @@ function civMove(dt) {
   const m = P.cm;
   if (m) {
     m.t += dt; P.yaw = cam.yaw;
-    const kick = m.name === 'kick';
-    if (!m.hit && m.t > (kick ? MUAY_HIT : .1)) {
+    const kick = KICK_MOVES[m.name];
+    if (!m.hit && m.t > (kick ? kick.hit : .1)) {
       m.hit = true;
       const dx = E.x - P.x, dz = E.z - P.z, d = Math.hypot(dx, dz);
       if (d < (kick ? 3 : 2.2) + ROSTER[foe].size && Math.abs(E.y - P.y) < 3 && (d < 1 || (dx * Math.sin(P.yaw) + dz * Math.cos(P.yaw)) / d > .3)
-        && civStrike(kick ? MUAY_PCT : PUNCHES[m.n].pct, kick ? 24 : m.n === 3 ? 18 : 4)) chargeUlt((kick ? PUNCH_ULT * 1.5 : PUNCH_ULT) / ULT_PER_DAMAGE);
+        && civStrike(kick ? kick.pct : PUNCHES[m.n].pct, kick ? kick.knock : m.n === 3 ? 18 : 4)) chargeUlt((kick ? PUNCH_ULT * 1.5 : PUNCH_ULT) / ULT_PER_DAMAGE);
+      if (gameType === 'roam') streetBrawl(kick, m);
     }
-    if (m.t >= (kick ? MUAY_TIME : PUNCH_TIME)) P.cm = null;
+    if (m.t >= (kick ? kick.time : PUNCH_TIME)) P.cm = null;
   }
   const c = P.drive;
   if (!c) return false;
@@ -1449,8 +1502,10 @@ function civMove(dt) {
   P.vx = fx * c.v; P.vz = fz * c.v;
   if (Math.abs(c.v) > 6) {
     for (const o of cars) if (!o.wreck && Math.hypot(o.x - P.x - fx * nose, o.z - P.z - fz * nose) < 2.4 && P.y < 2) wreckCar(o, P.x, P.z, Math.abs(c.v) * .6);
-    for (const o of civs) if (!o.dead && !o.held && !o.flung && Math.hypot(o.x - P.x - fx * nose, o.z - P.z - fz * nose) < 1.6 && P.y < 2)
-      Object.assign(o, { flung: true, lethal: false, vx: o.x - P.x, vy: 7, vz: o.z - P.z });      // bystanders get bumped, not hurt
+    for (const o of civs) if (!o.dead && !o.held && !o.flung && Math.hypot(o.x - P.x - fx * nose, o.z - P.z - fz * nose) < 1.6 && P.y < 2) {
+      if (gameType === 'roam' && Math.abs(c.v) > 12) killCiv(o, o.x - P.x, o.z - P.z);       // flat out in Free Roam, they do not get up
+      else Object.assign(o, { flung: true, lethal: false, vx: o.x - P.x, vy: 7, vz: o.z - P.z });      // bystanders get bumped, not hurt
+    }
     const dx = E.x - P.x, dz = E.z - P.z;
     if (!E.dead && c.rest <= 0 && truce.t <= 0 && Math.abs(E.y - P.y) < 2.5 && Math.abs(dx * fx + dz * fz) < 2.4 + ROSTER[foe].size && Math.abs(dx * fz - dz * fx) < 1.1 + ROSTER[foe].size) {
       c.rest = 1.2;
@@ -1527,6 +1582,7 @@ function ninjaMove(dt) {
     P.yaw = cam.yaw;
     if (!m.done && m.t > .08) {
       m.done = true;
+      if (gameType === 'roam') streetBrawl({ dmg: m.n === 3 ? 2 : 1, knock: 16, car: m.n === 3 ? 12 : 0 }, m);
       if (enemyNear(3.4) && facingEnemy()) {
         E.inv = 0; damageEnemy(KICKS[m.n]); jolt(m.n === 3 ? .6 : .2, .02);
         if (m.n === 3 && !pvp && !E.dead) Object.assign(E, { vy: 22, stun: .4 });
@@ -1567,6 +1623,7 @@ function stepNinjaShot(w, i, dt) {
   w.life -= dt; w.age = (w.age || 0) + dt;
   if (w.kind === 'kunai') {
     if (near(1.6)) { if (w.mine) { E.inv = 0; damageEnemy(w.dmg); } else hurtPlayer(w.dmg || 6, w.p[0] - w.v[0], w.p[2] - w.v[2], 8); gone(); }
+    else if (gameType === 'roam' && w.mine && streetShot(w.p, w.v)) gone();
     else if (w.life <= 0 || w.p[1] < .2 || buildingAt(w.p)) gone();
   } else if (w.kind === 'tempest') {
     if (near(3) || w.life <= 0 || w.p[1] < .5 || buildingAt(w.p)) { Object.assign(w, { kind: 'burst', v: [0, 0, 0], life: 1.1, age: 0, cd: 0 }); jolt(1.4, .08); sfx(1, 250, 1.2); }
@@ -1791,11 +1848,29 @@ function aimAt(w, target) {
   w.v = d.map(v => v / l * s);
 }
 // one projectile of hers (or the computer's copy of her) for one frame; true once it is spent
+// Free Roam: whatever you shoot at in the street is hit, people and cars alike
+const STREET_SHOTS = new Set(['shot', 'pellet', 'ric', 'pulse', 'ball']);
+function streetShot(p, v) {
+  for (const c of civs) if (!c.dead && !c.held && Math.hypot(c.x - p[0], c.z - p[2]) < 1 && p[1] > (c.y || 0) && p[1] < (c.y || 0) + 2) { killCiv(c, v[0], v[2]); return true; }
+  for (const c of cars) {
+    if (c.held || c.hidden || c.wreck || p[1] > c.y + 2) continue;
+    const along = Math.abs(Math.sin(c.yaw)) > .5;
+    if (Math.abs(c.x - p[0]) < (along ? 2.3 : 1.1) && Math.abs(c.z - p[2]) < (along ? 1.1 : 2.3)) { wreckCar(c, p[0] - v[0], p[2] - v[2], 12); return true; }
+  }
+  return false;
+}
 function stepBolt(w, dt) {
   const target = w.mine ? (E.dead ? null : [E.x, E.y + 1.5, E.z, pad(foe)]) : [P.x, P.y + 1.1, P.z, pad(who)];
   const len = Math.hypot(...w.v) * dt, dir = w.v.map(v => v * dt / (len || 1));
   const wall = raycast(w.p, dir, len), steps = Math.max(1, Math.ceil(len / 1));
-  let struck = false;
+  let struck = false, street = false;
+  if (gameType === 'roam' && w.mine && STREET_SHOTS.has(w.kind)) for (let i = 1; i <= steps && !street; i++) {
+    const k = len * i / steps;
+    if (wall && k > wall.t) break;
+    const q = w.p.map((v, a) => v + dir[a] * k);
+    if (streetShot(q, w.v)) { w.p = q; street = true; }
+  }
+  if (street) { debris(...w.p, .15, [1, .9, .6], rr(-6, 6), rr(0, 8), rr(-6, 6), .3); if (w.kind === 'ball') shellBurst(w); return true; }
   for (let i = 1; target && i <= steps && !struck && w.kind !== 'pellet'; i++) {
     const k = len * i / steps;
     if (wall && k > wall.t) break;
@@ -5465,6 +5540,7 @@ function drawCiv(v, time) {
     return;
   }
   if (v.kick != null) return kickBody(v, shirt, skin, v.kick);
+  if (v.sw != null) return switchBody(v, shirt, skin, v.sw);
   const speed = Math.hypot(v.vx || 0, v.vz || 0), run = speed > 8;
   let swing = v.grounded === false ? .5 : speed > .5 ? Math.sin(v.phase * 5) * (run ? .9 : .45) : 0;
   if (v.punch && !swing) swing = -.3;                          // standing still: a boxer's stance, left foot forward
@@ -5513,32 +5589,54 @@ const MUAY_KEYS = [
   [.66, [-.05, 1.0, .5,   .25, 1.02, 1.0,  -.48, 1.2, -.22, -.4, 1.05, -.45,    .9, .28, -.02]],
   [1,   [-.15, .5, .08,  -.17, .1, -.05,   -.34, 1.12, .12,  -.16, 1.46, .34,   0, 0, 0]],
 ];
-function kickBody(v, shirt, skin, t) {
-  const k = keyed(clamp(t / MUAY_TIME, 0, 1), MUAY_KEYS), pt = k.slice(0, 3), foot = k.slice(3, 6), elbow = k.slice(6, 9), fist = k.slice(9, 12), turn = k[12], lean = k[13], dip = k[14];
+// the joints and the torso of a CIVILIANBOI mid-kick; poses are given in body space [across, up, forward]
+function civRig(v, shirt, skin, turn, lean, dip) {
   const sy = Math.sin(v.yaw), cy = Math.cos(v.yaw), ct = Math.cos(turn), st = Math.sin(turn);
   const world = (side, up, fwd) => [v.x + side * cy + fwd * sy, v.y + up, v.z - side * sy + fwd * cy];
   const limb = (a, b, thick, col) => {
     const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l = Math.hypot(...d) || 1, m = world((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
     push(...m, 0, thick, thick, l, v.yaw + Math.atan2(d[0], d[2]), col, -Math.asin(d[1] / l));
   };
-  const shoes = (p, yaw) => push(...world(p[0], p[1], p[2] + .08), 0, .2, .14, .34, yaw, [.12, .12, .14]);
-  const hipY = .9 + dip;
-  limb([.13, hipY, 0], [.15, .06, 0], .2, TROUSERS); shoes([.15, .07, 0], v.yaw);                    // standing leg, pivoting
-  limb([-.13, hipY, 0], pt, .2, TROUSERS); limb(pt, foot, .19, TROUSERS); shoes(foot, v.yaw + Math.atan2(foot[0] - pt[0], foot[2] - pt[2]));
-  const body = (up, w, h, d, col, yaw, back = 0) => push(...world(0, up - dip * .5, -back), 0, w, h, d, yaw, col, -lean * .6);
-  body(1.12, .52, .74, .3, shirt, v.yaw + turn * .8, lean * .12); body(1.66, .32, .34, .32, skin, v.yaw + turn * .6, lean * .22);
-  const shoulder = side => world(side * .32 * ct, 1.4 - lean * .08, -side * .32 * st - lean * .1);
-  const arm = (side, e, f) => {
-    const sh = [side * .32 * ct, 1.4, -side * .32 * st];
-    limb(sh, e, .15, shirt); limb(e, f, .13, skin); push(...world(f[0], f[1], f[2]), 0, .2, .2, .2, v.yaw + turn, skin);
+  const shoe = (p, knee) => push(...world(p[0], p[1], p[2] + .08), 0, .2, .14, .34, p[1] < .2 ? v.yaw : v.yaw + Math.atan2(p[0] - knee[0], p[2] - knee[2]), [.12, .12, .14]);
+  return {
+    ct, st, world, limb,
+    leg(side, knee, foot) { limb([side * .13, .9 + dip, 0], knee, .2, TROUSERS); limb(knee, foot, .19, TROUSERS); shoe(foot, knee); },
+    torso() {
+      const body = (up, w, h, d, col, yaw, back) => push(...world(0, up - dip * .5, -back), 0, w, h, d, yaw, col, -lean * .6);
+      body(1.12, .52, .74, .3, shirt, v.yaw + turn * .8, lean * .12); body(1.66, .32, .34, .32, skin, v.yaw + turn * .6, lean * .22);
+    },
+    arm(side, e, f) {
+      limb([side * .32 * ct, 1.4, -side * .32 * st], e, .15, shirt); limb(e, f, .13, skin); push(...world(f[0], f[1], f[2]), 0, .2, .2, .2, v.yaw + turn, skin);
+    },
   };
-  arm(-1, elbow, fist);                                                                                // the rear hand swings back for balance
-  const g = [[.16 * ct + .34 * st, 1.46, .34 * ct - .16 * st], [.34 * ct + .12 * st, 1.12, .12 * ct - .34 * st]];   // the lead hand stays up
-  arm(1, g[1], g[0]);
+}
+function kickBody(v, shirt, skin, t) {
+  const k = keyed(clamp(t / MUAY_TIME, 0, 1), MUAY_KEYS), pt = k.slice(0, 3), foot = k.slice(3, 6), turn = k[12], rig = civRig(v, shirt, skin, turn, k[13], k[14]), { ct, st } = rig;
+  rig.leg(1, [.14, .5, 0], [.15, .06, 0]);                                                            // the standing leg, pivoting
+  rig.leg(-1, pt, foot); rig.torso();
+  rig.arm(-1, k.slice(6, 9), k.slice(9, 12));                                                          // the rear hand swings back for balance
+  rig.arm(1, [.34 * ct + .12 * st, 1.12, .12 * ct - .34 * st], [.16 * ct + .34 * st, 1.46, .34 * ct - .16 * st]);   // the lead hand stays up
+}
+// Switch kick: a quick hop that swaps the feet, then the new rear (left) leg comes round. Each key:
+// right knee, right foot, left knee, left foot, right elbow, right fist, left elbow, left fist, turn, lean back, hip height.
+const GUARD_STANCE = [-.15, .5, -.1, -.17, .07, -.22,   .15, .5, .12, .17, .07, .22,   -.34, 1.12, .12, -.16, 1.46, .34,   .34, 1.12, .12, .16, 1.46, .34,   0, 0, 0];
+const SWITCH_KEYS = [
+  [0,   GUARD_STANCE],
+  [.14, [-.14, .65, .12, -.14, .3, .05,   .14, .65, .1, .14, .28, .02,   -.34, 1.15, .1, -.16, 1.48, .3,   .34, 1.15, .1, .16, 1.48, .3,   -.2, 0, .12]],
+  [.28, [-.15, .5, .12, -.17, .07, .22,   .15, .5, -.1, .17, .07, -.22,   -.34, 1.12, .12, -.16, 1.46, .34,   .34, 1.12, .12, .16, 1.46, .34,   .1, 0, -.05]],
+  [.46, [-.15, .5, .05, -.15, .07, .02,   .4, 1.0, .3, .62, .95, -.22,   -.34, 1.12, .12, -.16, 1.46, .34,   .4, 1.25, 0, .28, 1.62, .2,   .5, -.06, .03]],
+  [.62, [-.15, .5, .05, -.15, .07, .02,   .05, 1.02, .55, -.3, 1.05, 1.08,   -.34, 1.12, .12, -.16, 1.46, .34,   .5, 1.22, -.25, .42, 1.0, -.5,   -1.0, .3, -.02]],
+  [.8,  [-.15, .5, .05, -.15, .07, .02,   .05, 1.0, .5, -.25, 1.02, 1.0,   -.34, 1.12, .12, -.16, 1.46, .34,   .48, 1.2, -.22, .4, 1.05, -.45,   -.9, .28, -.02]],
+  [1,   GUARD_STANCE],
+];
+function switchBody(v, shirt, skin, t) {
+  const k = keyed(clamp(t / SWITCH_TIME, 0, 1), SWITCH_KEYS), at = i => k.slice(i, i + 3), rig = civRig(v, shirt, skin, k[24], k[25], k[26]);
+  rig.leg(-1, at(0), at(3)); rig.leg(1, at(6), at(9)); rig.torso();
+  rig.arm(-1, at(12), at(15)); rig.arm(1, at(18), at(21));
 }
 function drawCivPlayer(time) {
   drawCiv({ x: P.x, y: P.y, z: P.z, yaw: P.yaw, vx: P.vx, vz: P.vz, phase: P.phase, grounded: P.grounded, look: P.look, drive: P.drive,
-    punch: P.cm?.name === 'punch' ? [P.cm.n, P.cm.t] : null, kick: P.cm?.name === 'kick' ? P.cm.t : null }, time);
+    punch: P.cm?.name === 'punch' ? [P.cm.n, P.cm.t] : null, kick: P.cm?.name === 'kick' ? P.cm.t : null, sw: P.cm?.name === 'switch' ? P.cm.t : null }, time);
 }
 
 // ───────────────────────── street life: traffic and civilians ─────────────────────────
@@ -5607,11 +5705,13 @@ function updateCars(dt) {
   const green = [lights < 6, lights >= 7 && lights < 13];       // one axis at a time
   const lanes = new Map();
   for (const c of cars) {
+    if (c.hidden || c.park) continue;
     const key = c.axis + ':' + c.line + ':' + c.dir;
     (lanes.get(key) || lanes.set(key, []).get(key)).push(c);
   }
   for (const c of cars) {
-    if (c.held) continue;
+    if (c.held || c.hidden) continue;
+    if (c.park && !c.wreck) { c.x = c.park.x; c.z = c.park.z; c.yaw = c.park.yaw; c.y = 0; c.v = 0; continue; }       // a car someone left behind stays put
     if (c.flung) {                                              // a thrown car blows up on whatever it meets
       const struck = !E.dead && Math.hypot(E.x - c.x, E.y + 1.5 - c.y, E.z - c.z) < 4;
       if (struck || c.y <= 0 && c.vy <= 0 || hit(c.x - 1.4, c.y + .3, c.z - 1.4, c.x + 1.4, c.y + 1.8, c.z + 1.4)) {
@@ -5631,7 +5731,7 @@ function updateCars(dt) {
         if (!c.vy) { c.pitch = Math.round(c.pitch / Math.PI) * Math.PI; c.roll = Math.round(c.roll / Math.PI) * Math.PI; c.vx *= .9; c.vz *= .9; }
       }
       if (c.wreck <= 0) {                                       // tow it away and send a fresh one in
-        c.s = (c.axis ? P.z : P.x) > 0 ? -CITY + 2 : CITY - 2; c.v = 0; c.pitch = c.roll = 0; c.wreck = 0; placeCar(c);
+        c.s = (c.axis ? P.z : P.x) > 0 ? -CITY + 2 : CITY - 2; c.v = 0; c.pitch = c.roll = 0; c.wreck = 0; c.park = null; placeCar(c);
       }
       continue;
     }
@@ -5658,7 +5758,7 @@ function updateCars(dt) {
 // cars are solid: stand on the roof, get shoved by the sides, or smash through at speed
 function collideCars() {
   for (const c of cars) {
-    if (c.held) continue;
+    if (c.held || c.hidden) continue;
     const along = Math.abs(Math.sin(c.yaw)) > .5, hx = (along ? 2.3 : 1.1) + .45, hz = (along ? 1.1 : 2.3) + .45;
     const dx = P.x - c.x, dz = P.z - c.z;
     if (Math.abs(dx) >= hx || Math.abs(dz) >= hz || P.y >= c.y + 1.75 || P.y + P.h <= c.y) continue;
@@ -5691,11 +5791,26 @@ function updateCivs(dt) {
       if (p.y === 0 && !p.dead) {
         // thrown or dropped from a height is fatal; being set down gently is not
         if (p.lethal || p.vy < -18) killCiv(p, p.vx, p.vz);
-        else { const l = Math.hypot(p.vx, p.vz) || 1; p.flung = false; p.panic = 8; p.vx /= l; p.vz /= l; p.vy = 0; }
+        else { const l = Math.hypot(p.vx, p.vz) || 1; p.flung = false; p.panic = p.mad ? 0 : 8; p.vx /= l; p.vz /= l; p.vy = 0; }
       }
       continue;
     }
     if (Math.abs(p.x - P.x) > 220 || Math.abs(p.z - P.z) > 220) continue;     // far away: frozen
+    if (p.mad) {                                                // came back for more: walks up and throws a punch
+      const dx = P.x - p.x, dz = P.z - p.z, d = Math.hypot(dx, dz) || 1;
+      p.swingCd = (p.swingCd || 0) - dt;
+      if (p.swing > 0) {
+        p.swing -= dt;
+        if (!p.swung && p.swing < .22) { p.swung = true; if (d < 2.5 && Math.abs(P.y - (p.y || 0)) < 2.5 && !P.drive) { hurtPlayer(4, p.x, p.z, 10); sfx(.3, 700, .1); } }
+      } else if (d < 1.9 && p.swingCd <= 0) { p.swing = .42; p.swung = false; p.swingCd = 1.1; p.yaw = Math.atan2(dx, dz); }
+      else if (d > 45) p.mad = 0;
+      else if (d >= 1.7) {
+        const nx = p.x + dx / d * 5.2 * dt, nz = p.z + dz / d * 5.2 * dt;
+        if (!hit(nx - .3, .1, nz - .3, nx + .3, 1.7, nz + .3)) { p.x = nx; p.z = nz; }
+        p.yaw = Math.atan2(dx, dz); p.step += 5.2 * dt * 2.2;
+      }
+      continue;
+    }
     if (!E.dead && E.awake && p.panic < 2 && Math.hypot(p.x - E.x, p.z - E.z) < 18 && E.y < 12) {
       const d = Math.hypot(p.x - E.x, p.z - E.z) || 1; p.vx = (p.x - E.x) / d; p.vz = (p.z - E.z) / d; p.panic = 5;
     }
@@ -5726,7 +5841,7 @@ function buildLife() {
   const add = (x, y, z, m, w, h, d, yaw, col, pitch = 0) => { if (lifeCount < MAX_LIFE) inst(lifeData, 12 * lifeCount++, x, y, z, m, w, h, d, yaw, col, pitch); };
   for (const c of cars) {
     const far = Math.hypot(c.x - P.x, c.z - P.z);
-    if (far > 260) continue;
+    if (far > 260 || c.hidden) continue;
     const sy = Math.sin(c.yaw), cy = Math.cos(c.yaw), cp = Math.cos(c.pitch), flip = Math.cos(c.roll) * cp;
     const part = (side, up, fwd, w, h, d, col, m = 0) =>
       add(c.x + side * cy + fwd * sy, c.y + (flip < 0 ? 2 - up : up), c.z - side * sy + fwd * cy, m, w, h, d, c.yaw, col, c.pitch);
@@ -5741,7 +5856,7 @@ function buildLife() {
     if (p.dead) {
       const age = CORPSE_TIME - p.dead, spread = clamp(.3 + age * .5, .3, 1), sink = Math.max(0, 2 - p.dead) * .3;
       const flat = (ox, oz, w, d, yaw, h = .03) => add(p.x + ox, .025 - sink * .1, p.z + oz, 0, w * (1 - sink), h, d * (1 - sink), yaw, BLOOD);
-      if (!p.y) {                                              // pool grows under the body, with splashes around it
+      if (!p.y && !p.ko) {                                     // pool grows under the body, with splashes around it
         flat(0, 0, 1.7 * spread, 1.3 * spread, p.seed);
         flat(0, 0, 1.1 * spread, 2.1 * spread, p.seed + .8, .034);
         if (far < 90) for (let i = 0; i < 6; i++) { const a = p.seed + i * 1.9, r = .8 + (i * .37 % 1.3); flat(Math.sin(a) * r, Math.cos(a) * r, .12 + (i % 3) * .13, .1 + (i % 2) * .2, a); }
@@ -5749,12 +5864,13 @@ function buildLife() {
       const lie = (side, up, fwd, w, h, d, col) => part(side, up - sink, fwd, w, h, d, col);
       lie(0, .2, 0, .55, .32, 1.1, p.shirt); lie(.04, .21, .75, .34, .3, .34, p.skin);
       lie(-.14, .15, -.88, .2, .22, .75, TROUSERS); lie(.2, .15, -.8, .2, .22, .72, TROUSERS);
-      lie(.5, .12, .25, .5, .13, .15, p.shirt); lie(0, .37, .18, .3, .03, .4, BLOOD);
+      lie(.5, .12, .25, .5, .13, .15, p.shirt); if (!p.ko) lie(0, .37, .18, .3, .03, .4, BLOOD);
       continue;
     }
     if (p.held || p.flung) { part(0, .2, 0, .55, .32, 1.1, p.shirt); part(0, .2, .75, .34, .3, .34, p.skin); part(0, .16, -.85, .42, .24, .75, TROUSERS); continue; }
     const run = p.panic > 0, swing = Math.sin(p.step) * (run ? .9 : .45);
-    person(part, p.shirt, p.skin, swing, run, far < 80);
+    person(part, p.shirt, p.skin, p.mad && !(p.swing > 0) ? 0 : swing, run, far < 80);
+    if (p.swing > 0) { const k = Math.sin(clamp(1 - p.swing / .42, 0, 1) * Math.PI); part(.28, 1.42, .35 + k * .6, .14, .14, .8, p.shirt); part(.28, 1.42, .8 + k * .65, .2, .2, .2, p.skin); }
   }
 }
 function carShape(part, paint, wrecked, detail) {
