@@ -1354,6 +1354,7 @@ function horizonCut(x, y, z, yaw, mine) {
 
 // ───────── CIVILIANBOI: just a normal guy. Punches, swearing, and eventually a car ─────────
 const PUNCHES = [{ name: 'JAB', pct: 5 }, { name: 'CROSS', pct: 6 }, { name: 'HOOK', pct: 7 }, { name: 'UPPERCUT', pct: 10 }];   // % of health, against another CIVILIANBOI
+const MUAY_TIME = .46, MUAY_HIT = .19, MUAY_PCT = 12;      // the middle kick, on E: a hidden move, not in his list
 const AI_PUNCH = .1875, PUNCH_TIME = .28, PUNCH_ULT = 5, CAR_TIME = 10, CAR_SPEED = 32, CAR_HIT = 50;
 const CUSSES = ['WHAT THE HELL!', 'HOLY SHIT!', 'FUCK OFF!', 'OH FUCK NO!', 'BULLSHIT!', 'SON OF A BITCH!', 'DAMN IT!', 'PISS OFF!', 'ARE YOU FUCKING KIDDING ME?!', 'ASSHOLE!', 'NOPE NOPE NOPE, SHIT!', 'MY FUCKING BACK!'];
 const randomLook = () => [Math.random() * SHIRTS.length | 0, Math.random() * SKINS.length | 0];
@@ -1378,6 +1379,7 @@ function civActions() {
   P.atkBuf -= STEP;
   if (pressed.has('mouse2')) { P.yell = newYell(P.yell); sfx(.8, 700, .3); }
   if (P.drive) return;
+  if (pressed.has('KeyE') && !P.cm && (P.grounded || P.y < .2)) { startCm('kick'); sfx(.3, 900, .12); P.atkBuf = 0; }
   if (pressed.has('mouse0')) P.atkBuf = .2;
   if (P.atkBuf > 0 && !P.cm) {
     P.atkBuf = 0;
@@ -1410,13 +1412,14 @@ function civMove(dt) {
   const m = P.cm;
   if (m) {
     m.t += dt; P.yaw = cam.yaw;
-    if (!m.hit && m.t > .1) {
+    const kick = m.name === 'kick';
+    if (!m.hit && m.t > (kick ? MUAY_HIT : .1)) {
       m.hit = true;
       const dx = E.x - P.x, dz = E.z - P.z, d = Math.hypot(dx, dz);
-      if (d < 2.2 + ROSTER[foe].size && Math.abs(E.y - P.y) < 3 && (d < 1 || (dx * Math.sin(P.yaw) + dz * Math.cos(P.yaw)) / d > .3)
-        && civStrike(PUNCHES[m.n].pct, m.n === 3 ? 18 : 4)) chargeUlt(PUNCH_ULT / ULT_PER_DAMAGE);
+      if (d < (kick ? 3 : 2.2) + ROSTER[foe].size && Math.abs(E.y - P.y) < 3 && (d < 1 || (dx * Math.sin(P.yaw) + dz * Math.cos(P.yaw)) / d > .3)
+        && civStrike(kick ? MUAY_PCT : PUNCHES[m.n].pct, kick ? 24 : m.n === 3 ? 18 : 4)) chargeUlt((kick ? PUNCH_ULT * 1.5 : PUNCH_ULT) / ULT_PER_DAMAGE);
     }
-    if (m.t >= PUNCH_TIME) P.cm = null;
+    if (m.t >= (kick ? MUAY_TIME : PUNCH_TIME)) P.cm = null;
   }
   const c = P.drive;
   if (!c) return false;
@@ -5461,6 +5464,7 @@ function drawCiv(v, time) {
     carShape((side, up, fwd, w, h, d, col, m) => part(side, up, fwd, w, h, d, col, 0, m), CAR_COLORS[v.drive.c ?? look[0]] || CAR_COLORS[0], false, true);
     return;
   }
+  if (v.kick != null) return kickBody(v, shirt, skin, v.kick);
   const speed = Math.hypot(v.vx || 0, v.vz || 0), run = speed > 8;
   let swing = v.grounded === false ? .5 : speed > .5 ? Math.sin(v.phase * 5) * (run ? .9 : .45) : 0;
   if (v.punch && !swing) swing = -.3;                          // standing still: a boxer's stance, left foot forward
@@ -5500,9 +5504,41 @@ function punchBody(v, shirt, skin, n, t) {
     push(...world(...f), 0, .2, .2, .2, v.yaw + turn, skin);
   }
 }
+// Muay thai middle kick with the rear (right) leg, in the same keyed manner as the punches. Points are [across, up, forward], +across their left.
+// Each key: knee, foot, then the swinging rear hand's elbow and fist, then shoulders' turn, lean back, and hip height.
+const MUAY_KEYS = [
+  [0,   [-.15, .5, .08,  -.17, .1, -.05,   -.34, 1.12, .12,  -.16, 1.46, .34,   0, 0, 0]],
+  [.24, [-.4, 1.0, .3,   -.62, .95, -.22,  -.4, 1.25, .0,   -.28, 1.62, .2,    -.5, -.06, .03]],
+  [.42, [-.05, 1.02, .55, .3, 1.05, 1.08,  -.5, 1.22, -.25, -.42, 1.0, -.5,     1.0, .3, -.02]],
+  [.66, [-.05, 1.0, .5,   .25, 1.02, 1.0,  -.48, 1.2, -.22, -.4, 1.05, -.45,    .9, .28, -.02]],
+  [1,   [-.15, .5, .08,  -.17, .1, -.05,   -.34, 1.12, .12,  -.16, 1.46, .34,   0, 0, 0]],
+];
+function kickBody(v, shirt, skin, t) {
+  const k = keyed(clamp(t / MUAY_TIME, 0, 1), MUAY_KEYS), pt = k.slice(0, 3), foot = k.slice(3, 6), elbow = k.slice(6, 9), fist = k.slice(9, 12), turn = k[12], lean = k[13], dip = k[14];
+  const sy = Math.sin(v.yaw), cy = Math.cos(v.yaw), ct = Math.cos(turn), st = Math.sin(turn);
+  const world = (side, up, fwd) => [v.x + side * cy + fwd * sy, v.y + up, v.z - side * sy + fwd * cy];
+  const limb = (a, b, thick, col) => {
+    const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l = Math.hypot(...d) || 1, m = world((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
+    push(...m, 0, thick, thick, l, v.yaw + Math.atan2(d[0], d[2]), col, -Math.asin(d[1] / l));
+  };
+  const shoes = (p, yaw) => push(...world(p[0], p[1], p[2] + .08), 0, .2, .14, .34, yaw, [.12, .12, .14]);
+  const hipY = .9 + dip;
+  limb([.13, hipY, 0], [.15, .06, 0], .2, TROUSERS); shoes([.15, .07, 0], v.yaw);                    // standing leg, pivoting
+  limb([-.13, hipY, 0], pt, .2, TROUSERS); limb(pt, foot, .19, TROUSERS); shoes(foot, v.yaw + Math.atan2(foot[0] - pt[0], foot[2] - pt[2]));
+  const body = (up, w, h, d, col, yaw, back = 0) => push(...world(0, up - dip * .5, -back), 0, w, h, d, yaw, col, -lean * .6);
+  body(1.12, .52, .74, .3, shirt, v.yaw + turn * .8, lean * .12); body(1.66, .32, .34, .32, skin, v.yaw + turn * .6, lean * .22);
+  const shoulder = side => world(side * .32 * ct, 1.4 - lean * .08, -side * .32 * st - lean * .1);
+  const arm = (side, e, f) => {
+    const sh = [side * .32 * ct, 1.4, -side * .32 * st];
+    limb(sh, e, .15, shirt); limb(e, f, .13, skin); push(...world(f[0], f[1], f[2]), 0, .2, .2, .2, v.yaw + turn, skin);
+  };
+  arm(-1, elbow, fist);                                                                                // the rear hand swings back for balance
+  const g = [[.16 * ct + .34 * st, 1.46, .34 * ct - .16 * st], [.34 * ct + .12 * st, 1.12, .12 * ct - .34 * st]];   // the lead hand stays up
+  arm(1, g[1], g[0]);
+}
 function drawCivPlayer(time) {
   drawCiv({ x: P.x, y: P.y, z: P.z, yaw: P.yaw, vx: P.vx, vz: P.vz, phase: P.phase, grounded: P.grounded, look: P.look, drive: P.drive,
-    punch: P.cm?.name === 'punch' ? [P.cm.n, P.cm.t] : null }, time);
+    punch: P.cm?.name === 'punch' ? [P.cm.n, P.cm.t] : null, kick: P.cm?.name === 'kick' ? P.cm.t : null }, time);
 }
 
 // ───────────────────────── street life: traffic and civilians ─────────────────────────
