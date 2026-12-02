@@ -10,6 +10,11 @@
   #help{left:12px;top:12px}
   #stats{right:12px;top:12px;text-align:right}
   #cross{position:fixed;left:50%;top:50%;width:4px;height:4px;margin:-2px;background:#fff;border-radius:2px;opacity:.7}
+  #hitmark{position:fixed;left:50%;top:50%;width:0;height:0;pointer-events:none;opacity:0;color:#fff;filter:drop-shadow(0 0 2px #000)}
+  #hitmark i{position:absolute;left:-1.5px;top:-15px;width:3px;height:9px;background:currentColor;transform-origin:1.5px 15px}
+  #dmgs i{position:fixed;display:none;font:900 18px/1 system-ui,sans-serif;font-style:normal;color:#fff;text-shadow:0 0 3px #000,0 0 7px #000;pointer-events:none;white-space:nowrap}
+  #dmgs i.h{color:#ffd23a}#dmgs i.k{color:#ff5a3a}
+  body.inmenu #hitmark,body.inmenu #dmgs{display:none!important}
   #bar{position:fixed;left:50%;bottom:54px;width:220px;margin-left:-110px;height:8px;border:1px solid #fff6;border-radius:4px;display:none}
   #bar i{display:block;height:100%;background:#ffb340;width:0}
   #meter{position:fixed;left:50%;bottom:48px;width:240px;margin-left:-120px;height:10px;border:1px solid #fff6;border-radius:4px;background:#000a;overflow:hidden;pointer-events:none}
@@ -76,7 +81,7 @@
 </head>
 <body class="inmenu">
 <canvas id="c"></canvas>
-<div id="cross"></div>
+<div id="cross"></div><div id="hitmark"><i style="transform:rotate(45deg)"></i><i style="transform:rotate(135deg)"></i><i style="transform:rotate(225deg)"></i><i style="transform:rotate(315deg)"></i></div><div id="dmgs"></div>
 <div class="bubble"></div><div class="bubble"></div>
 <div id="help" class="p"></div>
 <div id="stats" class="p"></div>
@@ -383,6 +388,57 @@ function lookDir() {
 // ── kusarigama: the sickle is thrown on its chain; the weighted ball stays in hand ──
 const RANGE = 85;
 const aimOrigin = look => cam.pos.map((c, i) => c + look[i] * cam.dist);   // skip what is behind the player
+
+// ── a landed hit: a mark on the crosshair, a burst of sparks where it struck, and the damage rising off the target ──
+const impacts = [], floats = [], floatPool = [];
+let markT = 0, markKind = 0, impactAt = null, impactHead = false;
+function landed(dmg, kill, at) {
+  const p = at || impactAt || [E.x, E.y + 1.6, E.z], head = impactHead, n = Math.round(dmg);
+  impactAt = null; impactHead = false;
+  markT = kill ? .34 : .16; markKind = kill ? 2 : head ? 1 : 0;
+  const col = kill ? [1, .35, .12] : head ? [1, .85, .3] : [1, .95, .7];
+  for (let i = 0, k = Math.min(14, 5 + n / 6 | 0) + (kill ? 14 : 0); i < k; i++) debris(p[0], p[1], p[2], rr(.07, .17), col, rr(-14, 14), rr(-2, 14), rr(-14, 14), rr(.15, .4));
+  impacts.push({ p, t: 0, big: kill ? 2.4 : head ? 1.7 : 1, col, a: Math.random() * 6 });
+  if (impacts.length > 24) impacts.shift();
+  if (n >= 1) floatNumber(p, n, kill ? 'k' : head ? 'h' : '');
+  if (kill) { sfx(.7, 450, .3); hitStop = Math.max(hitStop, .05); } else sfx(.22, 2600 + Math.random() * 500, .04);
+}
+function floatNumber(p, n, cls) {
+  let f = floatPool.pop();
+  if (!f) { if (floats.length >= 18) return; f = { el: document.createElement('i') }; $('dmgs').appendChild(f.el); }
+  f.p = [p[0] + rr(-.6, .6), p[1] + .4, p[2] + rr(-.6, .6)]; f.t = 0; f.dx = rr(-28, 28);
+  f.el.textContent = n; f.el.className = cls; f.el.style.fontSize = 15 + Math.min(22, n / 2.5) + (cls ? 4 : 0) + 'px';
+  floats.push(f);
+}
+// the crosshair mark and the rising numbers, once a frame
+function stepHitFx(dt) {
+  markT -= dt;
+  const mk = $('hitmark'), big = markKind === 2 ? 1.5 : markKind === 1 ? 1.2 : 1;
+  mk.style.opacity = Math.min(1, Math.max(0, markT / .1));
+  mk.style.color = markKind === 2 ? '#ff4a2a' : markKind === 1 ? '#ffd23a' : '#fff';
+  mk.style.transform = 'scale(' + (big * (1 + Math.max(0, markT) * 1.2)).toFixed(2) + ')';
+  const m = ubo;
+  for (let i = floats.length - 1; i >= 0; i--) {
+    const f = floats[i], w = m[3] * f.p[0] + m[7] * f.p[1] + m[11] * f.p[2] + m[15];
+    if ((f.t += dt) > .8 || !(w > 0)) { f.el.style.display = 'none'; floatPool.push(f); floats.splice(i, 1); continue; }
+    const k = f.t / .8, x = (m[0] * f.p[0] + m[4] * f.p[1] + m[8] * f.p[2] + m[12]) / w, y = (m[1] * f.p[0] + m[5] * f.p[1] + m[9] * f.p[2] + m[13]) / w;
+    f.el.style.display = 'block';
+    f.el.style.left = (x * .5 + .5) * innerWidth + f.dx * k + 'px';
+    f.el.style.top = (.5 - y * .5) * innerHeight - 70 * Math.sqrt(k) + 'px';
+    f.el.style.opacity = Math.min(1, 2.2 * (1 - k));
+    f.el.style.transform = 'translate(-50%,-50%) scale(' + (1 + .5 * Math.max(0, 1 - k * 6)).toFixed(2) + ')';
+  }
+}
+// the burst itself: a flash of spokes at the point of impact
+function drawImpacts(dt) {
+  for (let i = impacts.length - 1; i >= 0; i--) {
+    const f = impacts[i], life = f.big > 2 ? .3 : .16;
+    if ((f.t += dt) >= life) { impacts.splice(i, 1); continue; }
+    const k = f.t / life, fade = 1 - k, len = f.big * (.7 + k * 2.6), c = f.col.map(v => v * fade);
+    for (let j = 0; j < 6; j++) push(f.p[0], f.p[1], f.p[2], 3, .1 * f.big * fade + .02, .1 * f.big * fade + .02, len, f.a + j * 1.047, c, j % 2 ? .65 : -.65);
+    push(f.p[0], f.p[1], f.p[2], 3, f.big * .55 * fade, f.big * .55 * fade, f.big * .55 * fade, f.t * 20, c, f.t * 14);
+  }
+}
 
 // the person or car under the crosshair, if any
 function aimEntity(look) {
@@ -1776,7 +1832,9 @@ function stepBolt(w, dt) {
     else if (w.mine) {
       const head = headshot(w, dir), was = E.hp;
       E.inv = 0; if (head) ding();
+      impactAt = w.p.slice(); impactHead = head;
       damageEnemy((w.dmg + (w.bounced ? 6 : 0)) * (head ? perk('deadeye') ? 2 : HEAD_BONUS : 1));
+      impactAt = null; impactHead = false;
       if (head && !E.dead && (pvp || E.hp < was)) { say('◎ HEADSHOT', .9); popup.gold = true; }
     }
     else hurtPlayer(w.bounced ? 11 : 5, w.p[0] - w.v[0], w.p[2] - w.v[2], 8);
@@ -2125,7 +2183,7 @@ function bruteMove(dt) {
   if (m.name === 'combo') {
     P.yaw = m.aim; P.punch = .08;
     const side = m.n ? -1 : 1;                               // each fist lands on its own side
-    if (!m.done && m.t > .05) {
+    if (!m.done && m.t > .07) {
       m.done = true;
       if (smash(P.x + Math.sin(P.yaw) * 3.8 + Math.cos(P.yaw) * side * 1.2, P.y + 2.6, P.z + Math.cos(P.yaw) * 3.8 - Math.sin(P.yaw) * side * 1.2, 3.8, 30)) sfx(.8, 600, .18);
       if (facingEnemy()) bite(7, 22);
@@ -3011,7 +3069,7 @@ function hurtBeast(m, dmg, mine = true) {
   if (!m || m.dead || dmg <= 0) return;
   if (coop && !coop.hosting) netSend({ t: 'mob', id: m.id, d: dmg });     // the host keeps the real count
   const taken = Math.min(m.hp, dmg);
-  m.hp -= taken; m.hurtT = .18; if (mine) chargeUlt(taken / 25);                 // only my own hits charge my ultimate
+  m.hp -= taken; m.hurtT = .18; if (mine) { chargeUlt(taken / 25); landed(taken, m.hp <= 0, m === raid.focus ? [E.x, E.y + 1.6, E.z] : [m.x, m.y + Math.min(m.h, 4) * .6, m.z]); }                 // only my own hits charge my ultimate
   for (let i = 0; i < 8; i++) debris(m.x + rr(-.5, .5) * m.r, m.y + Math.min(m.h, 4) * .6, m.z + rr(-.5, .5) * m.r, rr(.1, .26), [.45, 1, .5], rr(-12, 12), rr(0, 12), rr(-12, 12), rr(.2, .6));
   hitStop = Math.max(hitStop, .025); sfx(.5, 1500, .1);
   if (m.hp <= 0) killBeast(m);
@@ -3081,8 +3139,8 @@ function beastStrike(m, t, flat) {                           // the moment a win
     const from = [m.x, m.y + m.h * .85, m.z], time = clamp(flat / 34, .5, 1.6);
     raid.globs.push({ p: from, v: [(t.x - from[0]) / time, (t.y + 1 - from[1]) / time + 15 * time, (t.z - from[2]) / time] });
   } else if (m.move === 'bite') {
-    for (const r of all) if (Math.hypot(r.x - m.x, r.z - m.z) < m.r + 3.5 && r.y - m.y < m.h + 2) strikeRaider(r, m.hit, m.x, m.z, m.type === 'brute' ? 28 : 8);
-    if (m.type === 'brute') wreck(m.x + Math.sin(m.yaw) * 3, 1.5, m.z + Math.cos(m.yaw) * 3, 3.5);
+    m.struck = false;                                          // the blow lands in the next few moments: a pounce or a slam
+    if (m.type === 'crawler') { m.vy = Math.max(m.vy, 11); m.grounded = false; }
   } else if (m.move === 'stomp') {
     for (const r of all) if (Math.hypot(r.x - m.x, r.z - m.z) < STOMP * m.size && r.y < 6) strikeRaider(r, m.hit + 4, m.x, m.z, 32);
     for (let a = 0; a < 6.28; a += .7) wreck(m.x + Math.sin(a) * 10 * m.size, 1.5, m.z + Math.cos(a) * 10 * m.size, 6, 24);
@@ -3096,10 +3154,15 @@ function beastStrike(m, t, flat) {                           // the moment a win
 }
 // what you see and hear as an attack lands, on both computers
 function strikeShow(m) {
-  if (m.move === 'stomp') { dust(m.x, 0, m.z, 130, 44); if (m.y < 1) addCrater(m.x, m.z, 9 * m.size); jolt(1.5, .1); sfx(1, 150, 1.1); }
+  if (m.move === 'stomp') { for (let i = 0; i < 30; i++) { const a = rr(0, 6.28), r = rr(4, 11) * m.size; debris(m.x + Math.sin(a) * r, 1, m.z + Math.cos(a) * r, rr(.3, .8), [.35, .32, .3], Math.sin(a) * rr(4, 16), rr(10, 30), Math.cos(a) * rr(4, 16), rr(.6, 1.4)); } dust(m.x, 0, m.z, 130, 44); if (m.y < 1) addCrater(m.x, m.z, 9 * m.size); jolt(1.5, .1); sfx(1, 150, 1.1); }
   else if (m.move === 'swipe') { dust(m.x + Math.sin(m.yaw) * 9 * m.size, 4 * m.size, m.z + Math.cos(m.yaw) * 9 * m.size, 60, 30); cam.shake = Math.max(cam.shake, .8); sfx(1, 320, .6); }
   else if (m.move === 'breath') sfx(1, 700, 1.4);
-  else sfx(.3, m.move === 'glob' ? 900 : 350, .15);
+  else if (m.move === 'bite') {
+    if (m.type === 'brute') {
+      const fx = m.x + Math.sin(m.yaw) * 4, fz = m.z + Math.cos(m.yaw) * 4;
+      dust(fx, .4, fz, 44, 16); cam.shake = Math.max(cam.shake, clamp(1 - Math.hypot(m.x - P.x, m.z - P.z) / 45, 0, 1) * .7); sfx(.9, 220, .5);
+    } else { dust(m.x, .3, m.z, 10, 7); sfx(.3, 350, .15); }
+  } else sfx(.3, m.move === 'glob' ? 900 : 350, .15);
 }
 const strikeCall = m => { say('⚠ ' + m.name + ': ' + ({ stomp: 'STOMP', swipe: 'CLAW SWEEP', breath: 'ATOM BREATH' })[m.move] + ' ⚠', m.wind); sfx(.8, 240, .7); };
 function stepBeast(m, dt, live) {
@@ -3120,7 +3183,7 @@ function stepBeast(m, dt, live) {
     m.vx = Math.sin(m.yaw) * m.speed * quick * go; m.vz = Math.cos(m.yaw) * m.speed * quick * go;
     m.cd -= dt * quick;
     if (m.cd <= 0) {
-      const move = m.huge ? (flat < STOMP * m.size && t.y < m.h * .8 ? pick(['stomp', 'swipe']) : flat < 70 + m.h ? 'breath' : '') : spit ? (flat < 55 ? 'glob' : '') : flat < m.r + 3.5 && t.y - m.y < m.h + 2 ? 'bite' : '';
+      const move = m.huge ? (flat < STOMP * m.size && t.y < m.h * .8 ? pick(['stomp', 'swipe']) : flat < 70 + m.h ? 'breath' : '') : spit ? (flat < 55 ? 'glob' : '') : flat < (m.type === 'crawler' ? m.r + 7.5 : m.r + 4.5) && t.y - m.y < m.h + 2 ? 'bite' : '';
       if (move) { m.state = 'wind'; m.move = move; m.t = 0; m.tx = t.x; m.ty = t.y + 1; m.tz = t.z; if (m.huge) strikeCall(m); }
     }
     if (!m.huge && !spit && t.y - m.y > 6 && m.grounded) m.vy = m.type === 'crawler' ? 34 : 28;     // leaps at anyone above
@@ -3130,6 +3193,15 @@ function stepBeast(m, dt, live) {
     if (m.t >= m.wind / quick) { beastStrike(m, t, flat); strikeShow(m); }
   } else if (m.state === 'act') {
     m.t += dt; m.vx = m.vz = 0;
+    if (m.move === 'bite') {                                  // crawlers pounce across the gap; brutes bring both fists down
+      const crawl = m.type === 'crawler', lunge = crawl ? clamp(1 - m.t / .32, 0, 1) * 36 : 0;
+      m.vx = Math.sin(m.yaw) * lunge; m.vz = Math.cos(m.yaw) * lunge;
+      if (!m.struck && m.t >= (crawl ? 0 : .07)) {
+        let any = false;
+        for (const r of live) if (Math.hypot(r.x - m.x, r.z - m.z) < m.r + (crawl ? 2.4 : 4.5) && r.y - m.y < m.h + 2) { strikeRaider(r, m.hit, m.x, m.z, crawl ? 8 : 28); any = true; }
+        if (any || !crawl) { m.struck = true; if (!crawl) wreck(m.x + Math.sin(m.yaw) * 4, 1.5, m.z + Math.cos(m.yaw) * 4, 3.5); }
+      }
+    }
     if (m.move === 'breath') {                                // a beam that creeps after you
       const k = Math.min(1, 1.3 * dt);
       m.tx += (t.x - m.tx) * k; m.ty += (t.y + 1 - m.ty) * k; m.tz += (t.z - m.tz) * k; m.yaw = Math.atan2(m.tx - m.x, m.tz - m.z);
@@ -3330,30 +3402,39 @@ function drawBeast(m, time) {
     push(x + c * right + s * fwd, y + up, z - s * right + c * fwd, mat, w * k, h * k, d * k, m.yaw, mat ? col : skin(col), pitch + tip);
   };
   const wind = m.state === 'wind' ? Math.min(1, m.t / m.wind) : 0, walk = Math.sin(m.phase), act = m.state === 'act';
+  const bitten = act && m.move === 'bite', lung = bitten ? clamp(1 - m.t / .32, 0, 1) : 0, hot = wind > .55 ? [1, .85, .3] : REDEYE;
   if (m.type === 'crawler') {
-    part(0, 1, -.2, 1.5, .8, 2.1, SCALE); part(0, .72, -.1, 1.2, .4, 1.9, BELLY);
-    part(0, 1.2 + wind * .5, 1.2, 1, .75, .9, SCALE); part(0, .85 + wind * .2, 1.5, .8, .22, .6, CLAW);
+    const duck = wind * .38;                                   // coils down and back, then springs
+    part(0, 1 - duck, -.2 - wind * .35 + lung * .25, 1.5, .8, 2.1, SCALE, 0, wind * .25 - lung * .3);
+    part(0, .72 - duck, -.1, 1.2, .4, 1.9, BELLY);
+    part(0, 1.2 + wind * .35 - duck - lung * .15, 1.2 - wind * .55 + lung, 1, .75, .9, SCALE, 0, -wind * .3);
+    part(0, .85 + wind * .25 - lung * .1, 1.5 - wind * .55 + lung * 1.2, .8, .22 + lung * .4, .6, CLAW);      // jaws gape on the pounce
     for (const side of [-1, 1]) {
-      part(side * .32, 1.35 + wind * .5, 1.66, .18, .14, .08, REDEYE, 3);
-      for (let i = -1; i <= 1; i++) { const step = walk * side * (i ? 1 : -1); part(side, .5 + Math.max(0, step) * .3, i * .75 + step * .3, .28, 1, .3, SCALE); }
+      part(side * .32, 1.35 + wind * .35 - duck, 1.66 - wind * .55 + lung, .18, .14, .08, hot, 3);
+      for (let i = -1; i <= 1; i++) { const step = walk * side * (i ? 1 : -1) * (1 - wind - lung); part(side, .5 + Math.max(0, step) * .3, i * .75 + step * .3 + lung * (i + 1) * .5 - wind * .2, .28, 1 - duck * .5, .3, SCALE); }
     }
-    for (let i = 0; i < 3; i++) part(0, 1.6, .5 - i * .65, .2, .55 - i * .08, .32, CRYSTAL, 3, -.4);
+    for (let i = 0; i < 3; i++) part(0, 1.6 - duck, .5 - i * .65, .2, .55 - i * .08, .32, wind > .55 ? hot : CRYSTAL, 3, -.4);
   } else if (m.type === 'spitter') {
-    for (const side of [-1, 1]) { part(side * .45, .6, walk * side * .35, .4, 1.3, .5, SCALE); part(side * .22, 3.28, .87, .14, .14, .06, REDEYE, 3); }
-    part(0, 1.7, -.1, 1.4, 1.4, 1.3, SCALE, 0, .2); part(0, 1.8, .62, .9 + wind * .5, .9 + wind * .5, .5 + wind * .3, VENOM, 3);
-    part(0, 2.75, .2, .55, .9, .55, BELLY, 0, .35); part(0, 3.2, .45, .8, .65, .8, SCALE); part(0, 2.85, .8, .55, .18 + wind * .2, .35, CLAW);
+    const kick = act ? clamp(1 - m.t / .2, 0, 1) : 0;           // the sac swells, then the whole body jerks back with the spit
+    for (const side of [-1, 1]) { part(side * .45, .6, walk * side * .35, .4, 1.3, .5, SCALE); part(side * .22, 3.28 - kick * .2, .87 - kick * .3, .14, .14, .06, hot, 3); }
+    part(0, 1.7, -.1, 1.4, 1.4, 1.3, SCALE, 0, .2 - wind * .2 + kick * .3);
+    part(0, 1.8, .62 - kick * .25, .9 + wind * .7, .9 + wind * .7, .5 + wind * .4, wind > .55 ? [.8, 1, .4] : VENOM, 3);
+    part(0, 2.75, .2 - kick * .2, .55, .9, .55, BELLY, 0, .35 - wind * .3 + kick * .5); part(0, 3.2 - kick * .2, .45 - kick * .35, .8, .65, .8, SCALE, 0, kick * .4);
+    part(0, 2.85 - kick * .2, .8 - kick * .35, .55, .18 + wind * .3, .35, CLAW);
     part(0, 1.4, -1.1, .5, .4, 1.4, SCALE, 0, -.35);
   } else if (m.type === 'brute') {
-    const raise = act && m.move === 'bite' ? -.2 : wind;
+    const slam = bitten ? clamp(1 - m.t / .08, 0, 1) : 0, raise = bitten ? -.3 + slam * 1.3 : wind * 1.25;      // hauls both fists overhead, then drops them
+    const back = -wind * .35 + (bitten ? .35 * (1 - slam) : 0);                                               // weight goes back, then forward
     for (const side of [-1, 1]) {
       part(side, .95, walk * side * .55, 1.05, 1.9, 1.2, SCALE);
-      part(side * 2.15, 2.9 + raise * 1.8, .4, .95, 2.3, 1, SCALE); part(side * 2.2, 1.55 + raise * 3.4, .8 + raise * .4, 1.35, 1.2, 1.4, BELLY);
-      part(side * .4, 4.5, 1.88, .24, .2, .08, REDEYE, 3);
+      part(side * 2.15, 2.9 + raise * 1.9, .4 - raise * .3, .95, 2.3, 1, SCALE); part(side * 2.2, 1.55 + raise * 3.5, .8 + raise * .3, 1.35, 1.2, 1.4, BELLY);
+      part(side * .4, 4.5, 1.88, .24, .2, .08, hot, 3);
     }
-    part(0, 3.2, 0, 3.2, 2.6, 2.3, SCALE, 0, .25); part(0, 2.9, 1.05, 2.3, 1.7, .4, BELLY, 0, .25);
-    part(0, 4.4, 1.2, 1.4, 1.2, 1.3, SCALE); part(0, 3.9, 1.7, 1.1, .35, .6, CLAW);
-    for (let i = 0; i < 4; i++) part(0, 4.7 - i * .4, -.4 - i * .45, .4, .9, .55, CRYSTAL, 3, -.5);
+    part(0, 3.2, 0, 3.2, 2.6, 2.3, SCALE, 0, .25 + back); part(0, 2.9, 1.05, 2.3, 1.7, .4, BELLY, 0, .25 + back);
+    part(0, 4.4, 1.2, 1.4, 1.2, 1.3, SCALE, 0, back * .6); part(0, 3.9, 1.7, 1.1, .35 + (wind > .3 ? .25 : 0), .6, CLAW);
+    for (let i = 0; i < 4; i++) part(0, 4.7 - i * .4, -.4 - i * .45, .4, .9, .55, wind > .55 ? hot : CRYSTAL, 3, -.5);
   } else drawKaiju(m, part, time, wind, walk, act);
+
   if (m.dead) return;
   if (!m.huge && m.hp < m.max) part(0, m.h + .7, 0, 2 * m.hp / m.max, .14, .1, [.4, 1, .45], 3);
   if (m.dazed > 0 || m.stun > 0) drawStars(x, y + m.h + 1, z, time);
@@ -3392,14 +3473,43 @@ function drawKaiju(m, part, time, wind, walk, act) {
   }
   for (let i = 0; i < 7; i++) { const arc = Math.sin(i / 6 * 3.14); part(0, 21.6 - i * 1.75, -.2 - arc * 3.6, .9, (1.6 + arc * 3) * pulse, 1.6, glow, 3, -.75); }
 }
+// where the small ones are about to strike, in red on the ground
+function warnBeast(m, time) {
+  if (m.state !== 'wind' || Math.hypot(m.x - P.x, m.z - P.z) > 130) return;
+  const k = m.t / m.wind, c = [1, .15 + .45 * k, .1];
+  if (m.move === 'bite' && m.type === 'crawler') beamBox([m.x, .3, m.z], [m.x + Math.sin(m.yaw) * 9, .3, m.z + Math.cos(m.yaw) * 9], .25 + .7 * k, .05, c, 3);
+  else if (m.move === 'bite') for (let i = 0; i < 18; i++) {
+    const a = i / 18 * 6.2832, r = 5.2 - k * .8;
+    push(m.x + Math.sin(m.yaw) * 4 + Math.sin(a) * r, .3, m.z + Math.cos(m.yaw) * 4 + Math.cos(a) * r, 3, .9, .25, .5, a, c);
+  } else if (m.move === 'glob') beamBox([m.x, m.y + m.h * .85, m.z], [m.tx, m.ty, m.tz], .06 + .1 * k, .06 + .1 * k, [.5, 1, .3], 3);
+}
 function drawBeasts(time) {
   for (const m of raid.mobs) {
     drawBeast(m, time);
-    if (m.dead || !m.huge) continue;
+    if (m.dead) continue;
+    if (!m.huge) { warnBeast(m, time); continue; }
     if (m.state === 'wind' && m.move !== 'breath') {           // where it is about to hit
       const sweep = m.move === 'swipe', r = (sweep ? SWEEP : STOMP) * m.size, from = sweep ? m.yaw - 1.65 : 0, span = sweep ? 3.3 : 6.2832;
       for (let i = 0; i <= 36; i++) { const a = from + span * i / 36; push(m.x + Math.sin(a) * r, .35, m.z + Math.cos(a) * r, 3, 2.4, .3, .5, a, REDEYE); }
     }
+    if (m.state === 'act' && m.move === 'stomp') {             // shock rings race out across the ground
+      const k = clamp(m.t / .35, 0, 1);
+      for (let ring = 0; ring < 3; ring++) {
+        const r = STOMP * m.size * clamp(k * 1.4 - ring * .22, 0, 1);
+        if (r < 1) continue;
+        for (let i = 0; i < 48; i++) { const a = i / 48 * 6.2832; push(m.x + Math.sin(a) * r, .5 + ring * .4, m.z + Math.cos(a) * r, 3, 2.6, .5 + (1 - k) * 1.2, .6, a, [1, .55 - ring * .12, .2]); }
+      }
+    }
+    if (m.state === 'act' && m.move === 'swipe') {             // the claws leave a trail as they sweep
+      const k = clamp(m.t / .35, 0, 1);
+      for (let i = 0; i < 14; i++) {
+        const q = k - i * .045;
+        if (q < 0) continue;
+        const a = m.yaw - 1.65 + q * 3.3, r = SWEEP * m.size * .75;
+        push(m.x + Math.sin(a) * r, 5 * m.size + Math.sin(i) * m.size, m.z + Math.cos(a) * r, 3, 4 * m.size * (1 - i / 14), .7 * m.size, 1.4 * m.size, a, [1, .45, .2]);
+      }
+    }
+    if (m.move === 'breath' && m.state === 'wind') { const o = mouth(m), g = 1 + 5 * m.t / m.wind * m.size / 2.4; push(o[0], o[1], o[2], 3, g, g, g, time * 6, [.5, .9, 1], time * 4); }
     if (m.move === 'breath' && (m.state === 'wind' || m.state === 'act')) {
       const from = mouth(m), d = [m.tx - from[0], m.ty - from[1], m.tz - from[2]], l = Math.hypot(...d) || 1, u = d.map(v => v / l);
       const reach = shieldedReach(from, u, raycast(from, u, l + 12)?.t ?? l + 12).reach, to = from.map((v, i) => v + u[i] * reach);
@@ -3511,7 +3621,7 @@ function buildMove(dt) {
     return true;
   }
   P.punch = .1;
-  if (!m.done && m.t > .12) {                                // the wrench lands: hurt monsters, mend my own gear
+  if (!m.done && m.t > .16) {                                // the wrench lands: hurt monsters, mend my own gear
     m.done = true;
     if (enemyNear(5) && facingEnemy()) { E.inv = 0; damageEnemy(WRENCH_DMG); jolt(.3, .03); }
     let mended = false;
@@ -3644,10 +3754,14 @@ function drawBlasts(time) {
 }
 // ── drawing him and his gear ──
 const SUIT = [.07, .09, .14], PANEL = [.86, .89, .94], TECH = [.15, .85, 1], STEELGREY = [.5, .55, .63], GUNMETAL2 = [.14, .16, .21], GLINT = [.9, 1, 1], DEEPTECH = [.08, .38, .95], INVSKIN = [.8, .58, .42], INVHAIR = [.1, .07, .06], SILVERED = [.7, .72, .76];
+// the wrench swing: [lunge, dip, hand x,y,z, tip x,y,z] at each moment of it, in body space
+const WRENCH_KEYS = [[0, [0, 0, .5, 1.35, .35, .5, 2.2, .7]], [.28, [-.12, .08, .62, 2.3, -.1, .5, 3.3, -.55]], [.45, [.24, .12, -.2, 1.45, .95, -.15, .95, 2.05]],
+  [.72, [.2, .1, -.25, 1.4, .9, -.2, .9, 2]], [1, [0, 0, .5, 1.35, .35, .5, 2.2, .7]]];
 function drawBuilder(v, time) {
-  const m = v.move, hs = Math.hypot(v.vx || 0, v.vz || 0), run = v.grounded && hs > 1.5, planted = m === 'cannon', low = planted ? .35 : 0;
+  const m = v.move, hs = Math.hypot(v.vx || 0, v.vz || 0), run = v.grounded && hs > 1.5, planted = m === 'cannon', wk = m === 'wrench' ? keyed(clamp((v.t || 0) / .35, 0, 1), WRENCH_KEYS) : null, rc = v.kick || 0, low = planted ? .35 : wk ? wk[1] : 0;
   const yaw = v.yaw, sy = Math.sin(yaw), cy = Math.cos(yaw), flash = v.hurtT > 0, col = c => flash ? [1, .9, .8] : c;
-  const at = (side, up, fwd) => [v.x + side * cy + fwd * sy, v.y + up, v.z - side * sy + fwd * cy];
+  const lunge = wk ? wk[0] : -rc * .07;                      // weight shifts into the swing, and the shot pushes him back a touch
+  const at = (side, up, fwd) => [v.x + side * cy + (fwd + lunge) * sy, v.y + up, v.z - side * sy + (fwd + lunge) * cy];
   const box = (side, up, fwd, w, h, d, c, mat = 0, pitch = 0) => { const p = at(side, up, fwd); push(p[0], p[1], p[2], mat, w, h, d, yaw, col(c), pitch); };
   const limb = (a, b, w, h, c, mat = 0) => beamBox(a, b, w, h, col(c), mat);
   for (const side of [-1, 1]) {                              // slim legs, lit seams, white boots
@@ -3669,20 +3783,20 @@ function drawBuilder(v, time) {
   box(0, 2.1 - low, -.02, .38, .12, .38, INVHAIR); box(.05, 2.18 - low, .08, .26, .09, .22, INVHAIR);       // swept-up hair
   box(0, 1.95 - low, -.18, .36, .24, .06, INVHAIR);
   for (const side of [-1, 1]) box(side * .185, 1.98 - low, -.03, .02, .18, .22, SILVERED);
-  const swing = m === 'wrench' ? clamp((v.t || 0) / .24, 0, 1) : 0;
   for (const side of [-1, 1]) {
     const top = at(side * .38, 1.62 - low, 0);
-    let hand = planted ? at(side * .38, 1.55 - low, .6) : side > 0 ? at(-.4, 1.34 - low, .52) : at(.42, 1.02 - low, run ? -Math.sin(v.phase) * .3 : .08);
-    if (side < 0 && m === 'wrench') hand = at(.5 - swing * .8, 2.15 - swing * 1.1, .35 + Math.sin(swing * 3.14) * .55);
+    let hand = planted ? at(side * .38, 1.55 - low, .6) : side > 0 ? at(-.4, 1.34 - low + rc * .05, .52 - rc * .16) : at(.42, 1.02 - low, run ? -Math.sin(v.phase) * .3 : .08);
+    if (side < 0 && wk) hand = at(wk[2], wk[3] - low * .5, wk[4]);
     const elbow = top.map((p, i) => p + (hand[i] - p) * .55);
     limb(top, elbow, .15, .15, SUIT); limb(elbow, hand, .19, .19, PANEL); push(...hand, 3, .13, .13, .13, yaw, col(TECH));   // gauntlets
-    if (side < 0 && m === 'wrench') {                        // a spanner made of light
-      const tip = at(.55 - swing * 1.5, 2.85 - swing * 2.2, .5 + Math.sin(swing * 3.14) * 1.1);
+    if (side < 0 && wk) {                                    // a spanner made of light
+      const tip = at(wk[5], wk[6] - low * .5, wk[7]);
       limb(hand, tip, .09, .09, TECH, 3); push(...tip, 3, .38, .38, .1, yaw, col(TECH)); push(...tip, 0, .18, .18, .14, yaw, col(SUIT));
     }
   }
   if (!planted) {                                            // pulse pistol
-    box(-.4, 1.37 - low, .72, .14, .18, .4, PANEL); box(-.4, 1.39 - low, 1.0, .08, .08, .2, TECH, 3); box(-.4, 1.22 - low, .64, .09, .18, .11, GUNMETAL2);
+    box(-.4, 1.37 - low + rc * .05, .72 - rc * .16, .14, .18, .4, PANEL); box(-.4, 1.39 - low + rc * .05, 1.0 - rc * .16, .08, .08, .2, TECH, 3); box(-.4, 1.22 - low + rc * .05, .64 - rc * .16, .09, .18, .11, GUNMETAL2);
+    if (rc > .55) { const f = at(-.4, 1.39 - low + rc * .05, 1.2 - rc * .16); push(f[0], f[1], f[2], 3, .55 * rc, .55 * rc, .55 * rc, time * 40, GLINT, time * 30); }
     return;
   }
   // the cannon assembles itself piece by piece
@@ -3737,7 +3851,7 @@ function drawGear(turrets, mines, dome, overclocked, time) {
 function drawBuildPlayer(time) {
   const m = P.cm;
   drawBuilder({ x: P.x, y: P.y, z: P.z, vx: P.vx, vz: P.vz, yaw: m?.name === 'cannon' ? m.aim : P.yaw, phase: P.phase, grounded: P.grounded || !!P.wall,
-    hurtT: P.hurtT - .2, move: m?.name || '', t: m ? m.t : 0, tilt: m?.tilt }, time);
+    hurtT: P.hurtT - .2, move: m?.name || '', t: m ? m.t : 0, tilt: m?.tilt, kick: !m && P.cool > 0 ? clamp(P.cool / RIVET_GAP, 0, 1) : 0 }, time);
   drawGear(P.turrets, P.mines, P.dome, P.ocT > 0, time);
 }
 
@@ -3981,6 +4095,7 @@ function damageEnemy(dmg) {
     chargeUlt(sent * ROSTER[foe].armor * 400 / (ROSTER[foe].netHp || ROSTER[foe].hp));
     for (let i = 0; i < 10; i++) debris(E.x, E.y + 1.6, E.z, rr(.1, .28), [1, .5, .15], rr(-14, 14), rr(0, 14), rr(-14, 14), rr(.2, .6));
     hitStop = Math.max(hitStop, .02); sfx(.6, 1800, .12);
+    landed(sent, false);
     return;
   }
   E.awake = true;
@@ -4003,6 +4118,7 @@ function damageEnemy(dmg) {
   E.hp -= taken; E.inv = .12; E.hurtT = .18; chargeUlt(taken / E.max * 100);
   for (let i = 0; i < 10; i++) debris(E.x, E.y + 1.6, E.z, rr(.1, .28), [1, .5, .15], rr(-14, 14), rr(0, 14), rr(-14, 14), rr(.2, .6));
   hitStop = Math.max(hitStop, .03); sfx(.6, 1800, .12);
+  landed(taken, E.hp <= 0);
   if (!still && dmg >= (foe === 'brute' ? 40 : 18) && !(E.poise > 0) && (E.state === 'wind' || E.state === 'rest')) {   // heavy hits knock him out of it
     E.poise = 1.6;
     E.state = 'idle'; E.cd = .5;
@@ -5011,6 +5127,15 @@ function drawHeroAs(v, time) {
 
 // TANKBOI: a hulking beast on all fours with enormous forelimbs and an armoured tail
 const HIDE = [.6,.25,.17], HIDE2 = [.5,.2,.14], CANVAS = [.17,.18,.16], GAUNT = [.27,.28,.32], RIVET = [.65,.66,.7], AMBER = [1,.68,.12], MANE = [.9,.87,.78];
+// a pose through its keys: [[u, value], ...] with an ease between each pair; values are numbers or arrays
+function keyed(u, keys) {
+  if (u <= keys[0][0]) return keys[0][1];
+  for (let i = 1; i < keys.length; i++) if (u <= keys[i][0]) {
+    const [a, from] = keys[i - 1], [b, to] = keys[i], m = (u - a) / (b - a), e = m * m * (3 - 2 * m);
+    return Array.isArray(from) ? from.map((x, j) => x + (to[j] - x) * e) : from + (to - from) * e;
+  }
+  return keys[keys.length - 1][1];
+}
 function drawBrute(v, time) {
   const hs = Math.hypot(v.vx || 0, v.vz || 0), run = clamp(hs / 14, 0, 1), m = v.move, st = v.state, t = v.t || 0, S = 1.5 * (v.titan > 0 ? TITAN_SCALE : 1);
   const on = st === 'wind' || st === 'act', act = st === 'act', k = clamp(t / .2, 0, 1), breathe = Math.sin(time * 2.4) * .025;
@@ -5019,13 +5144,14 @@ function drawBrute(v, time) {
   let aL = [.02 + w * run * .75, -.12, -.12], aR = [.02 - w * run * .75, .12, -.12];     // front legs, knuckles down
   let lean = 0, crouch = .08 - breathe, twist = 0, lL = v.grounded ? -w * run * .8 : -.9, lR = v.grounded ? w * run * .8 : .3;
   let kneeL, kneeR;
-  if (on && m === 'combo') {                                  // one fist drives out by the hit (.05 s), holds, and comes back
-    const n = v.n ?? ((t / .25 | 0) % 2), tt = v.n === undefined ? t % .25 : t;
-    const s2 = act ? clamp(tt / .05, 0, 1) * (1 - clamp((tt - .1) / .1, 0, 1)) : 0;
-    const punch = side => [.6 - 2.15 * s2, side * (.55 - .7 * s2), -2.2 + 2.2 * s2], guard = side => [-.75, side * .35, -1.9];
-    if (n === 0) { aR = punch(1); aL = guard(-1); twist = -.85 * s2; lL = -.8; lR = .6; }
-    else { aL = punch(-1); aR = guard(1); twist = .85 * s2; lL = .6; lR = -.8; }
-    lean = .2 + .3 * s2; crouch = .14;
+  if (on && m === 'combo') {                                  // guard, haul the fist back, drive it through, hold, recover
+    const n = v.n ?? ((t / .2 | 0) % 2), side = n ? -1 : 1, u = act ? clamp((v.n === undefined ? t % .2 : t) / .17, 0, 1) : .26;
+    // the punching arm [swing, sweep, elbow] and the body [twist, lean, crouch]
+    const [sw, sp, el, tw2, ln, cr] = keyed(u, [[0, [-.75, side * .35, -1.9, 0, .2, .14]], [.26, [.8, side * .75, -2.4, side * .4, .1, .24]], [.42, [-1.6, -side * .15, 0, -side * .85, .55, .1]],
+      [.7, [-1.5, -side * .1, -.1, -side * .75, .48, .12]], [1, [-.75, side * .35, -1.9, 0, .2, .14]]]);
+    const guard = [-.75, -side * .35, -1.9];
+    if (n === 0) { aR = [sw, sp, el]; aL = guard; lL = -.8; lR = .6; } else { aL = [sw, sp, el]; aR = guard; lL = .6; lR = -.8; }
+    twist = tw2; lean = ln; crouch = cr;
   }
   if (m === 'rip') {
     if (t < .18) { aR = [-.35, -.2, -.1]; aL = [-.35, .2, -.1]; lean = 1.05; crouch = .58; }
@@ -5977,7 +6103,7 @@ function buildFallers() {
 
 function buildDynamic(time) {
   buildScene(time);
-  if (!preview) { drawRubble(fxDt); drawGashes(); drawBlasts(time); drawCutMarks(time); }
+  if (!preview) { drawRubble(fxDt); drawGashes(); drawBlasts(time); drawImpacts(fxDt); drawCutMarks(time); }
   drawFlames();
 }
 function buildScene(time) {
@@ -6379,7 +6505,7 @@ function flushDebris() {
 
 function resetWorld(keepCity) {
   if (!keepCity) { genCity(); gashes = []; craters.fill(0); }
-  initLife(); resetPlayer(); fallers = []; blasts = []; resetEnemy(); history = []; popup.t = 0; hitStop = 0; thrown.length = 0; debrisQueue.length = 0; truce.t = 0;
+  initLife(); resetPlayer(); fallers = []; blasts = []; impacts.length = 0; resetEnemy(); history = []; popup.t = 0; hitStop = 0; thrown.length = 0; debrisQueue.length = 0; truce.t = 0;
   device.queue.writeBuffer(partBuf, 0, new Float32Array(NDEB * 12));
   debrisLive = 0;
 }
@@ -7181,7 +7307,7 @@ function frame(now) {
   }
   render(playing || mode === 'menu' ? dt : 0, time, playing ? acc / STEP : 1);
   $('style').firstChild.style.width = P.style + '%';
-  showScore(); showWinner();
+  showScore(); showWinner(); stepHitFx(dt);
   bubble(bubbles[0], P.yell, P.x, P.y + (P.drive ? 2.5 : 2.3), P.z);
   if (coop) bubble(bubbles[1], coop.state?.s?.yell, coop.ally.x, coop.ally.y + (coop.state?.s?.drive ? 2.5 : 2.3), coop.ally.z);
   else bubble(bubbles[1], E.dead ? null : pvp ? pvp.state?.s?.yell : E.yell, E.x, E.y + (E.drive || pvp?.state?.s?.drive ? 2.5 : 2.3), E.z);
