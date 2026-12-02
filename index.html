@@ -341,7 +341,7 @@ const cam = { yaw: .7, pitch: -.05, dist: 10, shake: 0, fov: 70, pos: [0, 5, -10
 const P = {};
 function resetPlayer() {
   Object.assign(P, { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: .7, grounded: true, wall: null,
-    charge: -1, airJumps: 1, dashes: 2, dash: 0, dashDir: [0,0,1], act: null, cm: null, leapCharge: -1, leaping: false, rushCd: 0, cds: {}, sun: 100, heat: 0, heatT: 0, empower: 0, vent: 0, burn: null, stunT: 0, ccGuard: 0, parryCd: 0, juggle: 0, cuts: 2, turrets: [], mines: [], dome: null, mineStock: MINES, mineT: 0, domeCd: 0, ocT: 0, ocCd: 0, ammo: maxAmmo(), gun: 0, scope: false, reload: 0, burst: 0, burstT: 0, pumpCd: 0, padCd: 0, trapCd: 0, netCd: 0, flashCd: 0, ricCd: 0, rollCd: 0, pad: null, trap: null, blindT: 0, ultLock: 0, cooled: true, held: null, flying: false, beam: null, swings: 0, hp: 100, iframe: 0, hurtT: 0, style: 0, zipT: 0, atkBuf: 0, hold: 0, cross: null, crossUsed: false, spin: null, chainHits: 0, lastHit: -9, storm: null, meteor: null, guill: null, kick: null, orbit: null, death: null, rail: null, railBeam: null, clones: [], drive: null, yell: null, inferno: 0, titan: 0, cutMark: null,
+    charge: -1, airJumps: 1, dashes: 2, dash: 0, dashDir: [0,0,1], act: null, cm: null, leapCharge: -1, leaping: false, rushCd: 0, cds: {}, sun: 100, heat: 0, heatT: 0, empower: 0, vent: 0, burn: null, stunT: 0, ccGuard: 0, parryCd: 0, juggle: 0, cuts: 2, turrets: [], mines: [], dome: null, mist: 100, drift: false, wisps: 0, sc: null, haunt: null, tide: null, sbN: 0, jet: false, jetTo: null, jetT: 0, surf: false, surfT: 0, pool: null, geysers: [], bubbles: [], geyCd: 0, bubCd: 0, poolCd: 0, tsu: null, flood: 0, mineStock: MINES, mineT: 0, domeCd: 0, ocT: 0, ocCd: 0, ammo: maxAmmo(), gun: 0, scope: false, reload: 0, burst: 0, burstT: 0, pumpCd: 0, padCd: 0, trapCd: 0, netCd: 0, flashCd: 0, ricCd: 0, rollCd: 0, pad: null, trap: null, blindT: 0, ultLock: 0, cooled: true, held: null, flying: false, beam: null, swings: 0, hp: 100, iframe: 0, hurtT: 0, style: 0, zipT: 0, atkBuf: 0, hold: 0, cross: null, crossUsed: false, spin: null, chainHits: 0, lastHit: -9, storm: null, meteor: null, guill: null, kick: null, orbit: null, death: null, rail: null, railBeam: null, clones: [], drive: null, yell: null, inferno: 0, titan: 0, cutMark: null,
     reelBlock: null, whirl: null, carving: null, wasCarving: false, carveY: undefined, slashSide: 1, glide: false, dive: false, peak: 0,
     punch: 0, cool: 0, phase: 0, holding: null, coyote: 0, wallLock: 0, spaceAir: 0,
     h: 2, slide: false, slideCd: 0, shield: 0, calm: 0, mantle: null, jumpBuf: 0, landT: 1, airPress: false, px: 0, py: 0, pz: 0, chain: null, lash: null, reel: null, slashT: 0 });
@@ -360,6 +360,7 @@ function moveAxis(axis, d) {
   if (!d) return false;
   const from = P[axis];
   P[axis] = from + d;
+  if (P.drift) { if (P.y < 0) P.y = 0; return false; }       // mist goes through walls
   if (!blockedAt(P.x, P.y, P.z)) return false;
   let lo = 0, hi = 1;
   for (let i = 0; i < 8; i++) {
@@ -1980,6 +1981,8 @@ function cinderMove(dt) {
   if (who === 'civ') return civMove(dt);
   if (who === 'ninja') return ninjaMove(dt);
   if (who === 'build') return buildMove(dt);
+  if (who === 'scythe') return sbMove(dt);
+  if (who === 'water') return wbMove(dt);
   if (who === 'slash') return slashMove(dt);
   if (who === 'brute') return bruteMove(dt);
   if (who === 'halo') return haloMove(dt);
@@ -2790,6 +2793,8 @@ const COOLDOWNS = {
   slash:  { KeyF: 3, KeyG: 2, KeyT: 4 },
   shoot:  {},
   build:  {},
+  scythe: {},
+  water:  {},
 };
 const cooldownsOn = () => net() ? !!net().cooldowns : !!settings.cooldowns;
 // anything a move can set going; if one of these changed, the move started
@@ -2816,6 +2821,8 @@ function fighterActions() {
   if (who === 'civ') return civActions();
   if (who === 'ninja') return ninjaActions(look);
   if (who === 'build') return buildActions(look);
+  if (who === 'scythe') return sbActions(look);
+  if (who === 'water') return wbActions(look);
   if (who === 'cinder') return cinderActions(look);
   const busy = P.storm || P.meteor || P.guill || P.kick || P.cross;
   // attack: instant, buffered; keep holding for CROSSFALL
@@ -3267,14 +3274,14 @@ function strikeShow(m) {
 }
 const strikeCall = m => { say('⚠ ' + m.name + ': ' + ({ stomp: 'STOMP', swipe: 'CLAW SWEEP', breath: 'ATOM BREATH' })[m.move] + ' ⚠', m.wind); sfx(.8, 240, .7); };
 function stepBeast(m, dt, live) {
-  m.px = m.x; m.py = m.y; m.pz = m.z; m.inv -= dt; m.hurtT -= dt; m.ccGuard -= dt; m.dazed -= dt;
+  m.px = m.x; m.py = m.y; m.pz = m.z; m.inv -= dt; m.hurtT -= dt; m.ccGuard -= dt; m.dazed -= dt; m.bub -= dt; m.slow -= dt;
   if (m.dead) { m.fall += dt; m.y = Math.max(0, m.y - 20 * dt); return; }
   const enraged = m.huge && m.hp < m.max / 2;
   if (enraged && !m.called) { m.called = true; for (let i = 0; i < 5; i++) spawnBeast('crawler'); say(m.name + ' CALLS HIS BROOD', 2); sfx(1, 500, 1); }
-  if (!m.huge) m.vy = Math.max(m.vy - 45 * dt, -60);
+  if (!m.huge) m.vy = m.bub > 0 ? 2.5 : Math.max(m.vy - 45 * dt, -60);       // a bubble holds it up
   let t = null, flat = Infinity;
   for (const r of live) { const d = Math.hypot(r.x - m.x, r.z - m.z); if (d < flat) { flat = d; t = r; } }
-  const quick = enraged ? 1.4 : 1;
+  const quick = (enraged ? 1.4 : 1) * (m.slow > 0 ? .45 : 1);
   if (m.stun > 0) { m.stun -= dt; m.state = 'walk'; }
   else if (m.dazed > 0 || !t) { m.vx = m.vz = 0; m.state = 'walk'; }
   else if (m.state === 'walk') {
@@ -3956,6 +3963,452 @@ function drawBuildPlayer(time) {
   drawGear(P.turrets, P.mines, P.dome, P.ocT > 0, time);
 }
 
+// ───────── SCYTHEBOI and WATERBOI: two fighters that are not people. Kaiju mode and Free Roam, where there is no rival to program ─────────
+// hurt what stands inside a ball: the monsters in Kaiju, the rival otherwise. Small monsters can be knocked about.
+function hitAround(x, y, z, r, dmg, kx = 0, kz = 0, ky = 0) {
+  let any = false;
+  if (gameType === 'kaiju') {
+    for (const m of raid.mobs) {
+      if (m.dead || m.inv > 0 || Math.hypot(m.x - x, clamp(y, m.y, m.y + m.h) - y, m.z - z) >= r + m.r) continue;
+      m.inv = .1; if (m === raid.focus) E.inv = .1;
+      hurtBeast(m, dmg * (ROSTER[who].deal || 1));
+      if (!m.huge && (kx || kz || ky)) { m.vx += kx; m.vz += kz; m.vy = Math.max(m.vy, ky); m.stun = Math.max(m.stun || 0, .45); m.grounded = false; }
+      any = true;
+    }
+  } else if (!E.dead && E.inv <= 0 && Math.hypot(E.x - x, clamp(y, E.y, E.y + 2.7) - y, E.z - z) < r + ROSTER[foe].size) { E.inv = 0; damageEnemy(dmg); any = true; }
+  return any;
+}
+// the dash every fighter has on E
+function fighterDash(look) {
+  if (!pressed.has('KeyE') || P.dashes <= 0 || P.dash) return;
+  P.cm = null; P.dashes--; P.dash = .16; P.wall = null; P.yaw = cam.yaw;
+  const y = P.grounded ? Math.max(0, look[1]) : look[1], l = Math.hypot(look[0], y, look[2]);
+  P.dashDir = [look[0] / l, y / l, look[2] / l]; style('dash', 5); sfx(.35, 1300, .25);
+}
+
+// ───────── SCYTHEBOI: a lantern wraith with a scythe that hangs in the air beside him ─────────
+const REAP_DMG = [15, 17, 28], REAP_TIME = [.3, .3, .5], REAP_HIT = [.1, .1, .22];
+const HURL_DMG = 26, HAUNT_DMG = 24, TIDE_DMG = 260, MIST_USE = 24, MIST_GAIN = 14, WISP_MAX = 5, TIDE_SPEED = 105;
+const gainWisp = n => { P.wisps = Math.min(WISP_MAX, P.wisps + n); };
+function sbActions(look) {
+  const m = P.cm;
+  if (m?.name === 'tide') return;
+  const free = !m && !P.drift;
+  P.atkBuf -= STEP;
+  if (pressed.has('mouse0')) P.atkBuf = .2;
+  if (P.atkBuf > 0 && free) {
+    P.atkBuf = 0;
+    P.sbN = clock - P.lastHit < .85 ? (P.sbN + 1) % 3 : 0; P.lastHit = clock;
+    startCm('reap', { n: P.sbN, aim: cam.yaw }); sfx(.3, 480 + P.sbN * 140, .16);
+  }
+  if (keys.has('mouse2') && !m && !P.drift && P.mist > 10) { P.drift = true; P.dash = 0; sfx(.5, 300, .5); }
+  if (pressed.has('KeyF') && free && !P.sc) {                 // the scythe flies out, cuts everything it passes through, and comes back
+    P.sc = { x: P.x + look[0] * 1.5, y: P.y + 1.8 + look[1] * 1.5, z: P.z + look[2] * 1.5, vx: look[0] * 72, vy: look[1] * 72, vz: look[2] * 72, t: 0, back: false, spin: 0, hit: [] };
+    P.yaw = cam.yaw; sfx(.5, 600, .3);
+  }
+  if (pressed.has('KeyG') && free) {                          // an after-image that swings once more a moment later
+    P.haunt = { x: P.x, y: P.y, z: P.z, yaw: cam.yaw, t: 1.1, fire: 0 };
+    say('HAUNT', .6); sfx(.4, 900, .3);
+  }
+  if (pressed.has('KeyX')) {
+    if (!P.wisps) say('NO WISPS', .6);
+    else { P.hp = Math.min(100, P.hp + P.wisps * 6); chargeUlt(P.wisps * 3); say('GATHERED ' + P.wisps, .8); sfx(.6, 1500, .4); dust(P.x, P.y + 1, P.z, 12, 5); P.wisps = 0; }
+  }
+  fighterDash(look);
+  if (pressed.has('KeyQ') && free) {
+    if (P.style < 100 && !debug) say('STYLE ' + (P.style | 0) + '%', .7);
+    else { spendUlt(); startCm('tide', {}); P.yaw = cam.yaw; say('CRESCENT TIDE', 1.6); sfx(1, 220, 1.2); }
+  }
+}
+// the scythe, the after-image and the crescent carry on whatever he is doing
+function stepScythe(dt) {
+  const s = P.sc;
+  if (s) {
+    s.t += dt; s.spin += dt * 20;
+    if (!s.back && s.t > .45) { s.back = true; s.hit = []; }
+    if (s.back) {
+      const d = [P.x - s.x, P.y + 1.6 - s.y, P.z - s.z], l = Math.hypot(...d) || 1;
+      s.vx = d[0] / l * 88; s.vy = d[1] / l * 88; s.vz = d[2] / l * 88;
+      if (l < 2.6 || P.death) { P.sc = null; sfx(.4, 1500, .12); }
+    }
+    if (P.sc) {
+      s.x += s.vx * dt; s.y = Math.max(.9, s.y + s.vy * dt); s.z += s.vz * dt;
+      if ((s.cd = (s.cd || 0) - dt) <= 0) {
+        s.cd = .05; wreck(s.x, s.y, s.z, 2.6, 22);
+        if (gameType === 'kaiju') for (const m of raid.mobs) {
+          if (m.dead || s.hit.includes(m.id) || Math.hypot(m.x - s.x, clamp(s.y, m.y, m.y + m.h) - s.y, m.z - s.z) >= 3.2 + m.r) continue;
+          s.hit.push(m.id); hurtBeast(m, HURL_DMG * (ROSTER[who].deal || 1)); gainWisp(1);
+        }
+      }
+    }
+  }
+  const h = P.haunt;
+  if (h) {
+    if (!h.fire && (h.t -= dt) <= 0) {
+      h.fire = .3;
+      const fx = Math.sin(h.yaw), fz = Math.cos(h.yaw);
+      for (let k = -2; k <= 2; k++) { const a = h.yaw + k * .38; wreck(h.x + Math.sin(a) * 5, h.y + 2.2, h.z + Math.cos(a) * 5, 3.3, 26); }
+      if (hitAround(h.x + fx * 4.6, h.y + 1.5, h.z + fz * 4.6, 5.8, HAUNT_DMG, fx * 10, fz * 10, 5)) gainWisp(1);
+      sfx(.7, 420, .3); jolt(.6, .06);
+    } else if (h.fire && (h.fire -= dt) <= 0) P.haunt = null;
+  }
+  const T = P.tide;
+  if (T) {
+    T.t += dt; T.d = T.t * TIDE_SPEED;
+    if (T.t > .95) P.tide = null;
+    else {
+      const fx = Math.sin(T.yaw), fz = Math.cos(T.yaw), cx = T.x + fx * T.d, cz = T.z + fz * T.d;
+      if ((T.cd = (T.cd || 0) - dt) <= 0) { T.cd = .05; for (let k = -3; k <= 3; k++) wreck(cx + fz * k * 8, T.y, cz - fx * k * 8, 7.5, 34); }
+      for (const m of raid.mobs) {
+        if (m.dead || T.hit.includes(m.id) || Math.hypot(m.x - cx, m.z - cz) > 30 + m.r) continue;
+        T.hit.push(m.id); hurtBeast(m, TIDE_DMG * (ROSTER[who].deal || 1));
+      }
+      cam.shake = Math.max(cam.shake, .5);
+    }
+  }
+}
+function sbMove(dt) {
+  stepScythe(dt);
+  const m = P.cm;
+  P.mist = clamp(P.mist + (P.drift ? -MIST_USE : MIST_GAIN) * dt, 0, 100);
+  if (P.drift) {                                             // mist: through walls, through blows
+    const stuck = blockedAt(P.x, P.y, P.z);
+    if ((!keys.has('mouse2') || P.mist <= 0 || m) && !stuck) { P.drift = false; P.vx *= .5; P.vy *= .5; P.vz *= .5; sfx(.4, 700, .3); }
+    else {
+      const f = lookDir(), go = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? .5 : 0), k = Math.min(1, 6 * dt);
+      P.vx += (f[0] * go * 27 - P.vx) * k; P.vy += (f[1] * go * 27 - P.vy) * k; P.vz += (f[2] * go * 27 - P.vz) * k;
+      if (stuck && P.mist <= 0) P.vy = 14;                    // out of mist inside a wall: float up out of it
+      P.yaw = cam.yaw; P.grounded = false;
+      return true;
+    }
+  }
+  if (!m) return false;
+  m.t += dt;
+  if (m.name === 'reap') {
+    P.yaw = m.aim;
+    const n = m.n, fx = Math.sin(P.yaw), fz = Math.cos(P.yaw);
+    if (m.t < .08 && P.grounded) { P.vx = fx * 14; P.vz = fz * 14; }
+    if (!m.done && m.t > REAP_HIT[n]) {
+      m.done = true;
+      let any = false;
+      if (n < 2) {
+        const side = n ? -1 : 1;
+        for (let k = -2; k <= 2; k++) { const a = P.yaw + side * k * .38; wreck(P.x + Math.sin(a) * 5, P.y + 2.2, P.z + Math.cos(a) * 5, 3.3, 26); }
+        any = hitAround(P.x + fx * 4.6, P.y + 1.5, P.z + fz * 4.6, 5.8, REAP_DMG[n], fx * 10, fz * 10, 5);
+      } else {                                                // the third is a full circle
+        for (let k = 0; k < 8; k++) { const a = k / 8 * 6.283; wreck(P.x + Math.sin(a) * 5.2, P.y + 2.2, P.z + Math.cos(a) * 5.2, 3.6, 30); }
+        any = hitAround(P.x, P.y + 1.5, P.z, 8.5, REAP_DMG[2], 0, 0, 12);
+        dust(P.x, P.y, P.z, 24, 16);
+      }
+      if (any) { gainWisp(n === 2 ? 2 : 1); hitStop = Math.max(hitStop, .04); }
+      jolt(.3 + n * .2, .04); style('kick', 6);
+    }
+    if (m.t >= REAP_TIME[m.n]) P.cm = null;
+    return false;
+  }
+  if (m.name === 'tide') {                                    // gather, then let go
+    P.vx = P.vz = 0; P.vy = Math.max(P.vy, 0); P.yaw = cam.yaw;
+    if (!m.done && m.t > .75) {
+      m.done = true; const look = lookDir();
+      P.tide = { x: P.x, z: P.z, yaw: cam.yaw, y: clamp(P.y + 8 + look[1] * 30, 3, 80), d: 0, t: 0, hit: [], cd: 0 };
+      sfx(1, 160, 1.2); jolt(1.5, .15);
+    }
+    if (m.t > 1.2) P.cm = null;
+    return true;
+  }
+  P.cm = null;
+  return false;
+}
+
+// ───────── WATERBOI: a living tide that surfs the streets, pushes things about and, once, drowns the city ─────────
+const JET_DMG = 3.2, JET_GAP = .09, GEY_DMG = 24, GEY_CD = 5, BUB_CD = 9, BUB_TIME = 2.6, POOL_R = 9, POOL_TIME = 9, POOL_CD = 12, SURF_TOP = 34, TSU_DMG = 280, TSU_SPEED = 70;
+function wbActions(look) {
+  const m = P.cm;
+  if (m?.name === 'tsunami') return;
+  const free = !m;
+  P.jet = keys.has('mouse0') && free && !P.surf;
+  P.surf = keys.has('mouse2') && free && !P.jet && (P.grounded || P.surf);
+  if (pressed.has('KeyF') && free) {
+    if (P.geyCd > 0) say('GEYSER IN ' + Math.ceil(P.geyCd) + 's', .6);
+    else {
+      const t = aimPoint(42).p, from = Math.hypot(t[0] - P.x, t[2] - P.z) < 1;
+      P.geysers.push({ x: from ? P.x : t[0], z: from ? P.z : t[2], y: t[1] > 1.5 ? t[1] : 0, t: .55, fire: false, life: .6 });
+      P.geyCd = GEY_CD; sfx(.5, 260, .5);
+    }
+  }
+  if (pressed.has('KeyG') && free) {
+    if (P.bubCd > 0) say('BUBBLE IN ' + Math.ceil(P.bubCd) + 's', .6);
+    else {
+      const t = aimPoint(48).p; let best = null, bd = 14;
+      for (const m2 of raid.mobs) { const d = Math.hypot(m2.x - t[0], m2.z - t[2]) - m2.r; if (!m2.dead && !m2.huge && d < bd) { bd = d; best = m2; } }
+      if (!best) say(gameType === 'kaiju' ? 'NOTHING SMALL THERE' : 'NO TARGET', .7);
+      else {
+        for (const m2 of raid.mobs) if (!m2.dead && !m2.huge && Math.hypot(m2.x - best.x, m2.z - best.z) < 6) { m2.stun = BUB_TIME; m2.bub = BUB_TIME; m2.vx = m2.vz = 0; m2.vy = 8; m2.grounded = false; P.bubbles.push({ id: m2.id, x: m2.x, y: m2.y, z: m2.z, r: m2.r, t: BUB_TIME }); }
+        P.bubCd = BUB_CD; sfx(.6, 1200, .4);
+      }
+    }
+  }
+  if (pressed.has('KeyZ') && free) {
+    if (P.poolCd > 0) say('FLOOD IN ' + Math.ceil(P.poolCd) + 's', .6);
+    else { P.pool = { x: P.x, z: P.z, t: POOL_TIME }; P.poolCd = POOL_CD; say('FLOOD', .8); sfx(.7, 240, .6); dust(P.x, P.y, P.z, 30, 14); }
+  }
+  fighterDash(look);
+  if (pressed.has('KeyQ') && free) {
+    if (P.style < 100 && !debug) say('STYLE ' + (P.style | 0) + '%', .7);
+    else { spendUlt(); P.jet = P.surf = false; startCm('tsunami', {}); P.yaw = cam.yaw; say('TSUNAMI', 1.6); sfx(1, 140, 1.4); }
+  }
+}
+// the pool, geysers, bubbles and the great wave carry on whatever he is doing
+function stepWater(dt) {
+  P.geyCd -= dt; P.bubCd -= dt; P.poolCd -= dt; P.flood = Math.max(0, P.flood - dt);
+  if (P.pool) {
+    const pl = P.pool;
+    if ((pl.t -= dt) <= 0) P.pool = null;
+    else {
+      for (const m of raid.mobs) if (!m.dead && Math.hypot(m.x - pl.x, m.z - pl.z) < POOL_R + m.r) m.slow = .2;
+      for (let i = flames.length - 1; i >= 0; i--) if (Math.hypot(flames[i].x - pl.x, flames[i].z - pl.z) < POOL_R) flames.splice(i, 1);
+    }
+  }
+  for (let i = P.geysers.length - 1; i >= 0; i--) {
+    const g = P.geysers[i];
+    if (!g.fire) {
+      if ((g.t -= dt) > 0) continue;
+      g.fire = true;
+      if (Math.hypot(P.x - g.x, P.z - g.z) < 4.6 && Math.abs(P.y - g.y) < 3) { P.vy = 34; P.grounded = false; P.wall = null; }
+      hitAround(g.x, g.y + 2, g.z, 4.8, GEY_DMG, 0, 0, 26);
+      for (const c of civs) if (!c.dead && !c.held && Math.hypot(c.x - g.x, c.z - g.z) < 5) Object.assign(c, { flung: true, lethal: false, vx: (c.x - g.x) * 2, vz: (c.z - g.z) * 2, vy: 14 });
+      for (const c of cars) if (!c.held && !c.hidden && !c.wreck && Math.hypot(c.x - g.x, c.z - g.z) < 5) hurtCar(c, 45, g.x, g.z);
+      dust(g.x, g.y, g.z, 50, 20); sfx(1, 180, .8); cam.shake = Math.max(cam.shake, .6 * clamp(1 - Math.hypot(P.x - g.x, P.z - g.z) / 50, 0, 1));
+    } else if ((g.life -= dt) <= 0) P.geysers.splice(i, 1);
+  }
+  for (let i = P.bubbles.length - 1; i >= 0; i--) {
+    const b = P.bubbles[i], m = raid.mobs.find(q => q.id === b.id);
+    if ((b.t -= dt) <= 0 || !m || m.dead) { dust(b.x, b.y + 1, b.z, 14, 8); P.bubbles.splice(i, 1); continue; }
+    b.x = m.x; b.y = m.y; b.z = m.z;
+  }
+  const T = P.tsu;
+  if (T) {
+    T.t += dt; T.d = -40 + T.t * TSU_SPEED;
+    if (T.d > 150) { P.tsu = null; P.flood = 7; }
+    else {
+      const fx = Math.sin(T.yaw), fz = Math.cos(T.yaw), cx = T.x + fx * T.d, cz = T.z + fz * T.d;
+      if ((T.cd = (T.cd || 0) - dt) <= 0) { T.cd = .05; for (let k = -3; k <= 3; k++) for (const h of [6, 18]) wreck(cx + fz * k * 12, h, cz - fx * k * 12, 7.5, 36); }
+      const inWave = (x, z) => { const a = (x - cx) * fx + (z - cz) * fz, l = (x - cx) * fz - (z - cz) * fx; return a > -14 && a < 8 && Math.abs(l) < 44; };
+      for (const m of raid.mobs) if (!m.dead && !T.hit.includes(m.id) && inWave(m.x, m.z)) {
+        T.hit.push(m.id); hurtBeast(m, TSU_DMG * (ROSTER[who].deal || 1));
+        if (!m.huge) { m.vx = fx * 40; m.vz = fz * 40; m.vy = 12; m.stun = 1; m.grounded = false; }
+      }
+      for (const c of civs) if (!c.dead && !c.held && !c.flung && inWave(c.x, c.z)) Object.assign(c, { flung: true, lethal: false, vx: fx * 30, vz: fz * 30, vy: 10 });
+      for (const c of cars) if (!c.held && !c.hidden && !c.wreck && !(c.stun > 0) && inWave(c.x, c.z)) hurtCar(c, 80, cx, cz);
+      cam.shake = Math.max(cam.shake, .6);
+    }
+  }
+}
+function wbMove(dt) {
+  stepWater(dt);
+  const m = P.cm;
+  if (P.jet) {
+    P.jetT = (P.jetT || 0) - dt;
+    if (P.jetT <= 0) {
+      P.jetT = JET_GAP;
+      const from = [P.x, P.y + 1.9, P.z], to = aimPoint(34).p, d = norm(sub(to, from));
+      P.jetTo = to.map(v => +v.toFixed(1));
+      hitAround(to[0], to[1], to[2], 2.4, JET_DMG, d[0] * 6, d[2] * 6, 0);
+      for (const c of civs) if (!c.dead && !c.held && Math.hypot(c.x - to[0], c.z - to[2]) < 3 && to[1] < 4) Object.assign(c, { flung: true, lethal: false, vx: d[0] * 14, vz: d[2] * 14, vy: 3 });
+      if (Math.random() < .4) debris(to[0], to[1], to[2], rr(.08, .16), [.5, .8, 1], rr(-6, 6), rr(2, 9), rr(-6, 6), rr(.2, .5));
+    }
+    P.yaw = cam.yaw; P.vx *= 1 - 6 * dt; P.vz *= 1 - 6 * dt;
+  }
+  if (P.surf) {                                               // a wave under him, steered with the camera
+    const fx = Math.sin(cam.yaw), fz = Math.cos(cam.yaw), pool = P.pool && Math.hypot(P.pool.x - P.x, P.pool.z - P.z) < POOL_R;
+    const top = SURF_TOP * (pool ? 1.25 : 1), cur = Math.hypot(P.vx, P.vz), want = Math.min(top, Math.max(cur, 12) + 42 * dt);
+    const dir = cur > 1 ? [P.vx / cur, P.vz / cur] : [fx, fz], k = Math.min(1, 3.5 * dt);
+    let nx = dir[0] + (fx - dir[0]) * k, nz = dir[1] + (fz - dir[1]) * k; const nl = Math.hypot(nx, nz) || 1; nx /= nl; nz /= nl;
+    if (P.grounded) { P.vx = nx * want; P.vz = nz * want; } else { P.vx += (nx * want - P.vx) * Math.min(1, 1.2 * dt); P.vz += (nz * want - P.vz) * Math.min(1, 1.2 * dt); }
+    P.vy = Math.max(P.vy - 38 * dt, -75); P.yaw = Math.atan2(P.vx, P.vz);
+    if ((P.surfT = (P.surfT || 0) - dt) <= 0 && want > 14) {
+      P.surfT = .2;
+      hitAround(P.x + nx * 2.2, P.y + 1, P.z + nz * 2.2, 2.6, 6, nx * 18, nz * 18, 4);
+      for (const c of civs) if (!c.dead && !c.held && !c.flung && Math.hypot(c.x - P.x - nx * 2, c.z - P.z - nz * 2) < 2.2 && P.y < 3) Object.assign(c, { flung: true, lethal: false, vx: nx * 16, vz: nz * 16, vy: 6 });
+      for (const c of cars) if (!c.held && !c.hidden && !c.wreck && !(c.stun > 0) && Math.hypot(c.x - P.x - nx * 2.5, c.z - P.z - nz * 2.5) < 3 && P.y < 3) { hurtCar(c, want * .8, P.x, P.z); P.vx *= .6; P.vz *= .6; }
+    }
+    if (P.grounded && Math.random() < .5) debris(P.x - nx * 1.2, P.y + .2, P.z - nz * 1.2, rr(.1, .22), [.5, .8, 1], -nx * rr(2, 8) + rr(-3, 3), rr(2, 7), -nz * rr(2, 8) + rr(-3, 3), rr(.2, .5));
+    return true;
+  }
+  if (!m) return false;
+  m.t += dt;
+  if (m.name === 'tsunami') {                                 // the sea gathers behind him, then stands up
+    P.vx = P.vz = 0; P.vy = Math.max(P.vy, 0); P.yaw = cam.yaw;
+    if (!m.done && m.t > .9) { m.done = true; P.tsu = { x: P.x, z: P.z, yaw: cam.yaw, t: 0, d: -40, hit: [], cd: 0 }; sfx(1, 120, 1.6); jolt(1.8, .2); }
+    if (m.t > 1.1) P.cm = null;
+    return true;
+  }
+  P.cm = null;
+  return false;
+}
+
+// ───────── drawing the two ─────────
+const SB_CLOAK = [.2, .17, .46], SB_MIST = [.55, .68, 1], SB_LANTERN = [1, .93, .62], SB_BONE = [.86, .84, .78], SB_STEEL = [.78, .86, .94], SB_EDGE = [.45, .95, 1], SB_WISP = [.7, 1, .85];
+// a scythe: a staff from base along a unit vector, and a blade that sets off across it and curves back
+function scytheAt(base, along, perp, edge = 1) {
+  const tip = base.map((v, i) => v + along[i] * 3.8);
+  beamBox(base, tip, .15, .15, SB_BONE);
+  beamBox(base.map((v, i) => v + along[i] * .5), base.map((v, i) => v + along[i] * .9), .24, .24, SB_CLOAK);
+  let prev = tip;
+  for (let k = 1; k <= 7; k++) {
+    const q = k / 7, p = tip.map((v, i) => v + perp[i] * q * 3 - along[i] * q * q * 1.1);
+    beamBox(prev, p, .46 * (1 - q * .7) + .06, .12, SB_STEEL);
+    beamBox(prev, p, .07, .16, SB_EDGE, 3);
+    prev = p;
+  }
+}
+function drawScytheBoi(v, time) {
+  const flash = v.hurtT > 0, col = c => flash ? [1, .9, .9] : c, mv = v.move, tt = v.t || 0;
+  const sy = Math.sin(v.yaw), cy = Math.cos(v.yaw), hs = Math.hypot(v.vx || 0, v.vz || 0);
+  const lift = mv === 'tide' ? Math.min(tt / .75, 1) * 1.4 : 0, h0 = (v.grounded ? .9 : 1.1) + Math.sin(time * 2.2) * .14 + lift;
+  const at = (side, up, fwd) => [v.x + side * cy + fwd * sy, v.y + up, v.z - side * sy + fwd * cy];
+  const tx = hs > 1 ? -v.vx / hs : -sy, tz = hs > 1 ? -v.vz / hs : -cy;
+  const lanternAt = (up, fwd) => { const p = at(0, up, fwd); push(...p, 3, .6, .6, .6, time * 3, col(SB_LANTERN), time * 2); push(...p, 3, .85, .85, .85, -time * 2, [.9, .8, .45], time); };
+  if (v.drift) {                                             // mist: a thin streak with the lantern burning in it
+    for (let i = 0; i < 8; i++) { const k = i / 8, p = [v.x + tx * i * 1.1, v.y + 1.4 + Math.sin(time * 5 - i) * .15 - (v.vy || 0) * .01 * i, v.z + tz * i * 1.1]; push(...p, 3, 1.3 * (1 - k) + .15, .6 * (1 - k) + .1, 1.3 * (1 - k) + .15, time * 3 + i, [SB_MIST[0] * (1 - k * .5), SB_MIST[1] * (1 - k * .4), SB_MIST[2]]); }
+    lanternAt(1.4, 0); return;
+  }
+  for (let i = 0; i < 11; i++) {                             // the shroud: drifting segments that thin to nothing
+    const k = i / 10, sway = Math.sin(time * 2.6 - i * .7) * .45 * k, lag = k * k * (3.2 + hs * .14), y = h0 + 1.85 - i * .34;
+    const p = [v.x + tx * lag + cy * sway, v.y + Math.max(.15, y), v.z + tz * lag - sy * sway], w = 1.75 * (1 - k * .9) + .16;
+    const c = [SB_CLOAK[0] + (SB_MIST[0] - SB_CLOAK[0]) * k, SB_CLOAK[1] + (SB_MIST[1] - SB_CLOAK[1]) * k, SB_CLOAK[2] + (SB_MIST[2] - SB_CLOAK[2]) * k];
+    push(...p, i > 4 ? 3 : 0, w, .42, w * .9, v.yaw + sway, col(i > 4 ? c.map(x => x * .75) : c));
+  }
+  for (const [up, w, hh, back] of [[1.95, 1.8, .55, 0], [2.45, 1.4, .55, .05], [2.9, .95, .55, .12], [3.3, .45, .6, .35]]) {   // a tall hood bent back at the tip
+    const p = at(0, h0 + up, -back); push(...p, 0, w, hh, w, v.yaw, col(SB_CLOAK), -back * .5);
+  }
+  push(...at(0, h0 + 2.05, .6), 0, 1.2, 1.1, .3, v.yaw, col([.03, .03, .08]));                                  // the dark of the hood
+  lanternAt(h0 + 2.05, .55);
+  for (let i = 0; i < 4; i++) { const a = time * 2 + i * 1.57; push(...at(Math.sin(a) * .55, h0 + 2.05 + Math.cos(a) * .55, .6), 3, .12, .12, .12, a, col(SB_LANTERN)); }
+  for (let i = 0; i < (v.wisps || 0); i++) { const a = time * 1.6 + i * 6.283 / Math.max(1, v.wisps), p = [v.x + Math.sin(a) * 1.7, v.y + h0 + 1 + Math.sin(a * 2 + i) * .4, v.z + Math.cos(a) * 1.7]; push(...p, 3, .3, .3, .3, a * 3, SB_WISP, a); }
+  if (v.hurled) { for (const s of [-1, 1]) push(...at(s * .9, h0 + 1.2, .5), 3, .2, .2, .2, time * 4, SB_EDGE); return; }   // hands empty while the scythe is away
+  const grip = at(.95, h0 + 1.2, .4);
+  for (const s of [0, 1.3]) push(...at(.95, h0 + 1.2 + s * .5, .4), 3, .2, .2, .2, time * 4 + s, SB_EDGE);
+  if (mv === 'reap') {
+    const n = v.n || 0, u = clamp(tt / REAP_TIME[n], 0, 1), e = u * u * (3 - 2 * u);
+    const a = v.yaw + (n === 0 ? 1.5 - 3 * e : n === 1 ? -1.5 + 3 * e : e * 6.283);
+    const dir = [Math.sin(a), 0, Math.cos(a)], perp = [Math.cos(a) * (n === 1 ? -1 : 1), 0, -Math.sin(a) * (n === 1 ? -1 : 1)], base = [v.x + dir[0] * .7, v.y + h0 + 1.3, v.z + dir[2] * .7];
+    scytheAt(base, dir, perp);
+  } else if (mv === 'tide') {
+    scytheAt([grip[0], grip[1] + lift * .2, grip[2]], [0, 1, 0], [sy, 0, cy]);
+  } else {
+    const bob = Math.sin(time * 1.7) * .1;
+    scytheAt([grip[0], grip[1] - .6 + bob, grip[2]], [0, 1, 0], [sy, 0, cy]);
+  }
+}
+function drawSbFx(time) {
+  const s = P.sc;
+  if (s && Number.isFinite(s.x)) {
+    const a = s.spin || 0;
+    scytheAt([s.x - Math.sin(a) * 1.5, s.y, s.z - Math.cos(a) * 1.5], [Math.sin(a), 0, Math.cos(a)], [Math.cos(a), 0, -Math.sin(a)]);
+    push(s.x, s.y, s.z, 3, .5, .5, .5, a, SB_EDGE, a);
+  }
+  const h = P.haunt;
+  if (h && Number.isFinite(h.x)) {                            // the after-image, and the swing it makes
+    const fade = h.fire ? 1 : .5 + .5 * Math.sin(time * 8);
+    for (let i = 0; i < 6; i++) push(h.x, h.y + .9 + i * .38, h.z, 3, 1.1 - i * .12, .3, 1.1 - i * .12, h.yaw + i, [.4 * fade, .5 * fade, .9 * fade]);
+    push(h.x + Math.sin(h.yaw) * .5, h.y + 2.3, h.z + Math.cos(h.yaw) * .5, 3, .5, .5, .5, time * 3, [SB_LANTERN[0] * fade, SB_LANTERN[1] * fade, SB_LANTERN[2] * fade]);
+    if (h.fire > 0) for (let k = -4; k <= 4; k++) { const a = h.yaw + k * .22; push(h.x + Math.sin(a) * 5, h.y + 2.2, h.z + Math.cos(a) * 5, 3, 3.4 * (1 - Math.abs(k) / 5), .5, .6, a + 1.5708, SB_EDGE); }
+  }
+  const T = P.tide;
+  if (T && Number.isFinite(T.d)) {                           // a crescent of pale light, wider than a street
+    const fx = Math.sin(T.yaw), fz = Math.cos(T.yaw);
+    for (let k = -9; k <= 9; k++) {
+      const arc = Math.cos(k / 10 * 1.2), px = T.x + fx * (T.d - Math.abs(k) * 1.6 * (1 - arc * .2)) + fz * k * 4.4, pz = T.z + fz * (T.d - Math.abs(k) * 1.6 * (1 - arc * .2)) - fx * k * 4.4;
+      push(px, T.y + Math.abs(k) * .35, pz, 3, 5, 2.6 * (1 - Math.abs(k) / 11) + .5, 1.4, T.yaw + k * .09, k % 2 ? SB_EDGE : [.8, 1, 1]);
+    }
+  }
+}
+function drawSbPlayer(time) {
+  const m = P.cm;
+  drawScytheBoi({ x: P.x, y: P.y, z: P.z, vx: P.vx, vz: P.vz, vy: P.vy, yaw: m?.name === 'reap' ? m.aim : P.yaw, grounded: P.grounded || !!P.wall, hurtT: P.hurtT - .2, move: m?.name || '', t: m ? m.t : 0, n: m?.n,
+    drift: P.drift, wisps: P.wisps, hurled: !!P.sc }, time);
+  drawSbFx(time);
+}
+
+const WB_DEEP = [.08, .3, .7], WB_MID = [.2, .55, .9], WB_LIGHT = [.55, .85, 1], WB_FOAM = [.92, .98, 1], WB_CORE = [.5, 1, 1];
+function drawWaterBoi(v, time) {
+  const flash = v.hurtT > 0, col = c => flash ? [1, .9, .9] : c;
+  const sy = Math.sin(v.yaw), cy = Math.cos(v.yaw), hs = Math.hypot(v.vx || 0, v.vz || 0), surf = !!v.surf, jet = !!v.jet, big = v.move === 'tsunami' ? Math.min((v.t || 0) / .9, 1) : 0;
+  const h0 = (surf ? .6 : v.grounded ? 1.1 : 1.4) + Math.sin(time * 2.4) * .12 + big * 1.8;
+  const at = (side, up, fwd) => [v.x + side * cy + fwd * sy, v.y + up, v.z - side * sy + fwd * cy];
+  const tx = hs > 1 ? -v.vx / hs : -sy, tz = hs > 1 ? -v.vz / hs : -cy, pulse = 1 + Math.sin(time * 3) * .06 + big * .35;
+  if (surf) {                                                // the wave it rides: a curl of water with foam along the crest
+    for (let i = 0; i < 7; i++) { const k = (i - 3) / 3, p = at(k * 1.7, .35 + (1 - Math.abs(k)) * .3, 0); push(...p, 0, 1.0, .5 + (1 - Math.abs(k)) * .5, 3.4, v.yaw, col(i % 2 ? WB_MID : WB_DEEP)); push(...at(k * 1.7, .8 + (1 - Math.abs(k)) * .3, 1.2), 0, .8, .14, .5, v.yaw, WB_FOAM); }
+  }
+  // the bell: stacked, widest at the rim, with a lit core
+  for (const [up, w, hh, c] of [[0, 2.7, .5, WB_DEEP], [.5, 2.4, .6, WB_MID], [1.05, 1.8, .6, WB_MID], [1.55, 1.05, .5, WB_LIGHT]]) push(...at(0, h0 + 1 + up, 0), 0, w * pulse, hh, w * pulse, v.yaw + time * .3, col(c));
+  push(...at(0, h0 + 1.5, 0), 3, 1.2 * pulse, 1.0 * pulse, 1.2 * pulse, time * 1.4, col(WB_CORE), time);
+  for (let i = 0; i < 10; i++) { const a = i / 10 * 6.283 + time * .3, r = 1.3 * pulse; push(...at(Math.sin(a) * r, h0 + 1.02 + Math.sin(time * 3 + i) * .1, Math.cos(a) * r), 0, .5, .45, .5, a, col(WB_LIGHT)); }
+  for (const s of [-1, 1]) { push(...at(s * .5, h0 + 1.9, 1.0), 3, .26, .26, .14, v.yaw, WB_FOAM); push(...at(s * .5, h0 + 1.9, 1.08), 0, .12, .12, .08, v.yaw, [.02, .05, .15]); }   // two eyes
+  for (const s of [-1, 1]) {                                 // wide fins that beat slowly
+    const f = Math.sin(time * 3 + s) * .5;
+    push(...at(s * 2.1, h0 + 1.1 + f * .4, -.2), 0, 1.6, .12, 1.4, v.yaw + s * (.3 + f * .2), col(WB_MID), s * f * .5);
+  }
+  const lift = jet ? 1 : big;                                 // tentacles stream behind; they rear up when he spouts or gathers the sea
+  for (let t = 0; t < 7; t++) {
+    const a = t / 7 * 6.283 + .4, bx = Math.sin(a) * .9, bz = Math.cos(a) * .9;
+    for (let j = 0; j < 7; j++) {
+      const k = j / 6, wave = Math.sin(time * 3 - j * .8 + t) * .3 * k, lag = k * (1.2 + hs * .11) + k * k * .6;
+      const dy = lift ? j * .6 * lift - j * .2 * (1 - lift) : -j * .3 + k * .25, c = [WB_MID[0] + (WB_LIGHT[0] - WB_MID[0]) * k, WB_MID[1] + (WB_LIGHT[1] - WB_MID[1]) * k, WB_MID[2] + (WB_LIGHT[2] - WB_MID[2]) * k];
+      const p = [v.x + cy * bx + sy * bz + tx * lag + cy * wave, v.y + Math.max(.15, h0 + .9 + dy), v.z - sy * bx + cy * bz + tz * lag - sy * wave], w = .3 * (1 - k * .75) + .06;
+      push(...p, j > 3 ? 3 : 0, w, w, w * 1.3, v.yaw + wave, col(j > 3 ? c.map(x => x * .8) : c));
+    }
+  }
+  for (let i = 0; i < 5; i++) { const a = time * 1.3 + i * 1.26, p = [v.x + Math.sin(a) * 2.4, v.y + h0 + .8 + Math.sin(a * 2 + i) * .6, v.z + Math.cos(a) * 2.4]; push(...p, 3, .22, .22, .22, a, WB_LIGHT); }
+}
+function drawWbFx(time) {
+  if (P.jet && Array.isArray(P.jetTo) && Number.isFinite(P.jetTo[0])) {
+    const from = [P.x + Math.sin(P.yaw) * 1.2, P.y + 2.3, P.z + Math.cos(P.yaw) * 1.2], to = P.jetTo, d = sub(to, from), l = Math.hypot(...d) || 1;
+    beamBox(from, to, .45 + Math.sin(time * 40) * .08, .45, WB_MID, 3); beamBox(from, to, .2, .2, WB_FOAM, 3);
+    for (let i = 0; i < 6; i++) { const k = ((time * 3 + i / 6) % 1), p = from.map((v, a) => v + d[a] * k); push(p[0] + Math.sin(i * 5 + time * 9) * .3, p[1] + Math.cos(i * 4 + time * 7) * .3, p[2], 3, .22, .22, .22, i, WB_LIGHT); }
+    push(...to, 3, 1.3, 1.3, 1.3, time * 8, WB_FOAM, time * 6);
+  }
+  for (const g of P.geysers || []) {
+    if (!Number.isFinite(g.x)) continue;
+    if (!g.fire) {                                            // a boiling patch warns where it will break
+      const k = 1 - clamp(g.t / .55, 0, 1);
+      for (let i = 0; i < 20; i++) { const a = i / 20 * 6.283; push(g.x + Math.sin(a) * 4.6, g.y + .3, g.z + Math.cos(a) * 4.6, 3, .9, .2, .5, a, [.4 + k * .5, .8, 1]); }
+      push(g.x, g.y + .3, g.z, 3, 7 * (.5 + k * .5), .25, 7 * (.5 + k * .5), 0, [.3, .65, 1]);
+    } else {
+      const k = 1 - clamp(g.life / .6, 0, 1);
+      for (let i = 0; i < 9; i++) push(g.x + Math.sin(i * 2.1 + time * 9) * .6, g.y + i * 2.4 * (1 - k * .3), g.z + Math.cos(i * 1.7 + time * 9) * .6, 3, 4.2 - i * .3, 2.2, 4.2 - i * .3, time * 3 + i, i % 2 ? WB_LIGHT : WB_FOAM);
+    }
+  }
+  const pl = P.pool;
+  if (pl && Number.isFinite(pl.x)) {
+    const fade = clamp(pl.t / 1.5, 0, 1);
+    push(pl.x, .12, pl.z, 0, POOL_R * 2, .22 * fade + .02, POOL_R * 2, 0, [.1, .32, .7]);
+    for (let i = 0; i < 24; i++) { const a = i / 24 * 6.283 + time * .4, r = POOL_R * (1 + Math.sin(time * 2 + i) * .03); push(pl.x + Math.sin(a) * r, .3, pl.z + Math.cos(a) * r, 3, 1.3, .16, .4, a, WB_FOAM); }
+  }
+  for (const b of P.bubbles || []) {
+    if (!Number.isFinite(b.x)) continue;
+    const r = Math.max(1.6, (b.r || 1) * 2.2) * (1 + Math.sin(time * 6) * .03), y = b.y + r * .7;
+    for (let i = 0; i < 20; i++) { const u = i / 20 * 6.283; for (const lat of [-.8, 0, .8]) push(b.x + Math.sin(u) * r * Math.cos(lat), y + Math.sin(lat) * r, b.z + Math.cos(u) * r * Math.cos(lat), 3, .28, .28, .28, u, [.7, .92, 1]); }
+  }
+  const T = P.tsu;
+  if (T && Number.isFinite(T.d)) {                           // a wall of water with a white crest
+    const fx = Math.sin(T.yaw), fz = Math.cos(T.yaw);
+    for (let k = -14; k <= 14; k++) for (let row = 0; row < 5; row++) {
+      const u = row / 4, h = 3 + u * 22 + Math.sin(time * 5 + k) * 1.2, back = (1 - u) * 6 - Math.sin(u * 3.14) * 3;
+      push(T.x + fx * (T.d - back) + fz * k * 3.2, h * .5, T.z + fz * (T.d - back) - fx * k * 3.2, row === 4 ? 3 : 0, 3.6, h, 5, T.yaw, row === 4 ? WB_FOAM : u > .5 ? WB_MID : WB_DEEP);
+    }
+  }
+  if (P.flood > 0) { const k = Math.min(1, P.flood / 1.5); push(P.x, .45 * k, P.z, 0, 300, .9 * k + .02, 300, 0, [.12, .38, .7]); }
+  if (P.cm?.name === 'tsunami') {                            // the sea draws up behind him
+    const k = Math.min(1, P.cm.t / .9), fx = Math.sin(P.yaw), fz = Math.cos(P.yaw);
+    for (let i = -6; i <= 6; i++) push(P.x - fx * 9 + fz * i * 3.4, 2 + k * 10 + Math.sin(time * 4 + i) * 1.2, P.z - fz * 9 - fx * i * 3.4, 0, 3.6, 4 + k * 20, 3, P.yaw, i % 2 ? WB_MID : WB_DEEP);
+  }
+}
+function drawWbPlayer(time) {
+  drawWaterBoi({ x: P.x, y: P.y, z: P.z, vx: P.vx, vz: P.vz, yaw: P.yaw, grounded: P.grounded || !!P.wall, hurtT: P.hurtT - .2, move: P.cm?.name || '', t: P.cm ? P.cm.t : 0, surf: P.surf, jet: P.jet }, time);
+  drawWbFx(time);
+}
 // ───────────────────────── FIREBOI: the dual-sword rival ─────────────────────────
 const E = { max: 900 };
 let pvp = null;                           // the online match, when there is one
@@ -3964,6 +4417,8 @@ let pvp = null;                           // the online match, when there is one
 const WINS = 3, PICK_TIME = 30;
 // [id, name, what it does]. Where two fighters share an id, it works the same way for both.
 const UPGRADES = {
+  scythe: [],
+  water: [],
   build: [],
   ninja: [['power', 'Sharpened Steel', 'All your damage +10%'], ['dash', 'Extra Step', 'One extra mid-air dash'], ['kindle', 'Head Start', 'Begin each round with 35% ultimate'], ['tough', 'Padded Wraps', 'Take 12% less damage']],
   civ: [],
@@ -4109,6 +4564,20 @@ const ROSTER = {
       ['KeyZ', 'Mine', 'Goes off under a monster. You carry three; one comes back every 8 s'],
       ['KeyR', 'Overclock', 'Turrets fire twice as fast for 6 s'],
       ['KeyQ', 'Siege Cannon', 'Ultimate: plant, aim anywhere and fire two tower-levelling shells. Half damage taken']] },
+  scythe: { name: 'SCYTHEBOI', role: 'Lantern wraith · Kaiju and Free Roam', raidOnly: true, roam: true, stats: [3, 4, 4, 3], speed: 1.12, jump: 1.05, armor: .8, power: 1.5, hp: 1100, netHp: 1100, size: .9, deal: 1.25, camH: 3.4, camD: 8.5, tempo: 1.1,
+    desc: 'Not a skeleton. Not a person. A lantern that learned to swing a scythe.',
+    moves: [['mouse0', 'Reap', 'Three sweeping arcs; the third is a full circle. Each hit sheds a wisp, up to five'], ['mouse2', 'Drift (hold)', 'Turn to mist and fly where you look, straight through buildings and blows. Drains the mist meter'],
+      ['KeyF', 'Hurl', 'The scythe spins out, cuts a line through everything, and comes back'],
+      ['KeyG', 'Haunt', 'Leave an after-image that swings once more a moment later'],
+      ['KeyX', 'Gather', 'Spend your wisps to heal'],
+      ['KeyQ', 'Crescent Tide', 'Ultimate: a crescent of light wider than a street, cutting at the height you aim']] },
+  water: { name: 'WATERBOI', role: 'Living tide · Kaiju and Free Roam', raidOnly: true, roam: true, stats: [3, 5, 3, 3], speed: 1.15, jump: 1, armor: .8, power: 1.4, hp: 1100, netHp: 1100, size: .95, deal: 1.2, camH: 3.2, camD: 8, tempo: 1.1,
+    desc: 'A jellyfish made of the sea, with strong opinions about streets.',
+    moves: [['mouse0', 'Jet (hold)', 'A pressure-water stream: light damage, heavy shove. Pushes small monsters and people'], ['mouse2', 'Surf (hold)', 'Ride a wave along the street, steered with the camera. Bowls over small monsters, people and cars'],
+      ['KeyF', 'Geyser', 'A column erupts where you aim and throws things into the air. Stand in it to launch yourself'],
+      ['KeyG', 'Bubble', 'Traps the small monsters around your aim in floating bubbles for a few seconds'],
+      ['KeyZ', 'Flood', 'A pool that slows monsters and speeds your surf, and puts out fire'],
+      ['KeyQ', 'Tsunami', 'Ultimate: the sea stands up behind you and sweeps the street, toppling towers and drowning everything in its way']] },
 };
 const LABELS = {
   ninja: { combo: 'TAIJUTSU', wave: 'KUNAI', dash: 'VORTEX ORB', blink: 'SMOKE STEP', clone: 'SHADOW CLONE', tempest: 'TEMPEST STAR' },
@@ -4267,7 +4736,7 @@ function strikeEnemy(x, y, z, r) {
 function wreck(x, y, z, r, push = 18) { byEnemy = true; const n = carve(x, y, z, r, push); byEnemy = false; return n; }
 
 function hurtPlayer(dmg, fx, fz, knock = 18) {
-  if (P.death || truce.t > 0 || debug || P.iframe > 0 || P.dash > 0 || P.kick || P.storm || P.cm?.name === 'dash') return false;   // dashing dodges
+  if (P.death || truce.t > 0 || debug || P.iframe > 0 || P.dash > 0 || P.kick || P.storm || P.drift || P.cm?.name === 'dash') return false;   // dashing dodges, and mist cannot be touched
   if (who === 'slash' && P.cm?.name === 'parry' && P.cm.t < PARRY_TIME * (perk('parry') ? 1.5 : 1)) {
     const dx = E.x - P.x, dz = E.z - P.z, d = Math.hypot(dx, dz) || 1;
     if (d < 12 && !E.dead) Object.assign(E, { vx: dx / d * 36, vz: dz / d * 36, vy: 14, stun: .8 });
@@ -5082,6 +5551,8 @@ function drawGunnerPlayer(time) {
 
 function drawModel(kind, v, time, mirror) {
   if (kind === 'build') return drawBuilder(v, time);
+  if (kind === 'scythe') return drawScytheBoi(v, time);
+  if (kind === 'water') return drawWaterBoi(v, time);
   if (kind === 'ninja') {                                      // the computer's moves, in his poses
     const move = { wave: 'throw', dash: 'core' }[v.move] || v.move, n = Math.min(3, v.t / .1875 | 0);
     return drawNinja({ ...v, move, n, t: move === 'combo' ? v.t % .1875 : move === 'core' ? v.state === 'wind' ? v.t * .5 : .3 + v.t : move === 'tempest' ? v.state === 'wind' ? v.t * .75 : .8 : v.t }, time);
@@ -5100,7 +5571,7 @@ function drawStars(x, y, z, time) {
 function drawEnemy(time, alpha) {
   if (remoteDrawing) return;
   if (P.death) deathPose(1, { x: drawnAt[0], y: drawnAt[1], z: drawnAt[2], yaw: P.yaw }, P.death, time);   // only my body is drawn so far
-  const top = { build: 2.9, ninja: 2.9, civ: 2.4, hero: 2.7, cinder: 3.9, brute: 4.7, halo: 3.3, slash: 3.3, shoot: 3.2 };
+  const top = { scythe: 3.8, water: 3.4, build: 2.9, ninja: 2.9, civ: 2.4, hero: 2.7, cinder: 3.9, brute: 4.7, halo: 3.3, slash: 3.3, shoot: 3.2 };
   if (!E.dead && E.dazed > 0) drawStars(E.x, E.y + top[foe], E.z, time);
   if (P.stunT > 0) drawStars(P.x, P.y + top[who], P.z, time);
   if (gameType !== 'duel') { if (coop) drawRemote(time, coop, coop.ally, coop.kind); return drawBeasts(time); }
@@ -6302,7 +6773,7 @@ function buildScene(time) {
     return;
   }
   if (who !== 'hero') {
-    if (who === 'build') drawBuildPlayer(time); else if (who === 'ninja') drawNinjaPlayer(time); else if (who === 'civ') drawCivPlayer(time); else if (who === 'cinder') drawCinderPlayer(time); else if (who === 'slash') drawGalPlayer(time); else if (who === 'shoot') drawGunnerPlayer(time); else if (who === 'halo') drawHaloPlayer(time); else drawBrutePlayer(time);
+    if (who === 'scythe') drawSbPlayer(time); else if (who === 'water') drawWbPlayer(time); else if (who === 'build') drawBuildPlayer(time); else if (who === 'ninja') drawNinjaPlayer(time); else if (who === 'civ') drawCivPlayer(time); else if (who === 'cinder') drawCinderPlayer(time); else if (who === 'slash') drawGalPlayer(time); else if (who === 'shoot') drawGunnerPlayer(time); else if (who === 'halo') drawHaloPlayer(time); else drawBrutePlayer(time);
     for (const t of thrown) push(t.p[0], t.p[1], t.p[2], 0, 2.6, 2.2, 2.6, t.spin * .7, t.color, t.spin);
     if (P.held?.type === 'rock') push(...holdPoint(), 0, 2.8, 2.3, 2.7, P.yaw, P.held.color);
     drawEnemy(time, drawAlpha); drawEnemyEffects(time); return;
@@ -6438,7 +6909,7 @@ function setView(eye, f, roll, fov, time, aspect, focus) {
 }
 // frame a fighter so he stands at screen position ndc (-1 left … 1 right)
 function previewCamera(time, aspect) {
-  const [d, mid] = { build: [6.4, 1.25], ninja: [6, 1.25], civ: [8.2, 1.4], hero: [5.4, 1.2], cinder: [8.2, 1.85], brute: [11.6, 1.9], halo: [7.8, 1.7], slash: [8.2, 1.4], shoot: [6, 1.3] }[preview.kind], fov = 42;
+  const [d, mid] = { scythe: [9, 1.9], water: [8, 1.8], build: [6.4, 1.25], ninja: [6, 1.25], civ: [8.2, 1.4], hero: [5.4, 1.2], cinder: [8.2, 1.85], brute: [11.6, 1.9], halo: [7.8, 1.7], slash: [8.2, 1.4], shoot: [6, 1.3] }[preview.kind], fov = 42;
   const f = norm([0, -.04, 1]), r = norm(cross(f, [0, 1, 0])), side = preview.ndc * d * Math.tan(fov * Math.PI / 360) * aspect;
   setView([0, 1, 2].map(i => [0, mid, 0][i] - f[i] * d - r[i] * side), f, 0, fov, time, aspect, [0, 0, 0]);
 }
@@ -6700,7 +7171,7 @@ function resetWorld(keepCity) {
 
 let dusk = 0, drawnAt = [0, 0, 0];
 // the ultimates, as moves (theirs and the computer's): Reaper Sphere and the railgun are flags of their own
-const ULT_MOVES = new Set(['inferno', 'titan', 'ragdoll', 'flare', 'horizon', 'sphere', 'rail', 'tempest', 'cannon']);
+const ULT_MOVES = new Set(['inferno', 'titan', 'ragdoll', 'flare', 'horizon', 'sphere', 'rail', 'tempest', 'cannon', 'tide', 'tsunami']);
 function render(dt, time, alpha = 1) {
   // any ultimate darkens the world: mine, the computer's, or the other player's
   const ulting = s => !!s && (ULT_MOVES.has(s.cm?.name) || !!s.storm || !!s.rail || (!!s.drive && gameType !== 'roam') || s.inferno > 0 || s.titan > 0);
@@ -6763,7 +7234,7 @@ const PEER_LIB = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';   // only 
 const LOCAL_NET = new URLSearchParams(location.search).get('net') === 'local';   // two tabs on one computer, for testing
 // the parts of a fighter the other side needs in order to draw them
 const SHARED = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'phase', 'grounded', 'h', 'wall', 'charge', 'glide', 'dive', 'dash', 'slide', 'mantle', 'kick', 'meteor', 'orbit',
-  'chain', 'storm', 'cross', 'guill', 'whirl', 'act', 'punch', 'slashT', 'slashSide', 'carving', 'holding', 'lash', 'reel', 'spin', 'cm', 'leapCharge', 'leaping', 'flying', 'beam', 'reelBlock', 'rail', 'railBeam', 'drive', 'yell', 'look', 'clones', 'inferno', 'titan', 'hurtT', 'style', 'hp', 'pad', 'trap', 'gun', 'shield', 'turrets', 'mines', 'dome', 'ocT'];
+  'chain', 'storm', 'cross', 'guill', 'whirl', 'act', 'punch', 'slashT', 'slashSide', 'carving', 'holding', 'lash', 'reel', 'spin', 'cm', 'leapCharge', 'leaping', 'flying', 'beam', 'reelBlock', 'rail', 'railBeam', 'drive', 'yell', 'look', 'clones', 'inferno', 'titan', 'hurtT', 'style', 'hp', 'pad', 'trap', 'gun', 'shield', 'turrets', 'mines', 'dome', 'ocT', 'drift', 'wisps', 'sc', 'haunt', 'tide', 'jet', 'jetTo', 'surf', 'pool', 'geysers', 'bubbles', 'tsu', 'flood'];
 let link = null, netStatus = '', joinCode = '';
 function setStatus(text) { netStatus = text; const el = $('netstatus'); if (el) el.textContent = text; }
 const netSend = msg => { try { link?.send(msg); } catch {} };
@@ -7151,7 +7622,7 @@ const btn = (label, act, extra = '') => `<button class="wide ${extra}" data-act=
 function selectScreen(which) {
   const solo = which === 'who' && !online && pickType !== 'duel';
   const pick = which === 'who' ? pickWho : which === 'swap' ? swapPick : pickFoe, r = ROSTER[pick];
-  const cards = Object.keys(ROSTER).filter(k => (!ROSTER[k].secret || settings.secret) && (!ROSTER[k].raidOnly || which === 'who' && (online ? settings.coop : pickType === 'kaiju'))).map(k => `<button class="card ${k === pick ? 'sel' : ''}" data-act="card" data-id="${k}"><img alt="" src="${thumbs[k] || ''}">${ROSTER[k].name}</button>`).join('');
+  const cards = Object.keys(ROSTER).filter(k => (!ROSTER[k].secret || settings.secret) && (!ROSTER[k].raidOnly || which === 'who' && (online ? settings.coop : pickType === 'kaiju' || pickType === 'roam' && ROSTER[k].roam))).map(k => `<button class="card ${k === pick ? 'sel' : ''}" data-act="card" data-id="${k}"><img alt="" src="${thumbs[k] || ''}">${ROSTER[k].name}</button>`).join('');
   const stats = ['Power', 'Speed', 'Reach', 'Toughness'].map((n, i) => `<div class="stat"><span>${n}</span>${[1, 2, 3, 4, 5].map(v => `<i class="${v <= r.stats[i] ? 'on' : ''}"></i>`).join('')}</div>`).join('');
   const moves = r.moves.map(([a, name, what]) => `<div class="mv"><b>${bound(a)}</b><div>${name}<small>${what}</small></div></div>`).join('');
   return `<div class="pane left"><h2>${which === 'foe' ? 'CHOOSE YOUR RIVAL' : 'CHOOSE YOUR FIGHTER'}</h2>
@@ -7310,7 +7781,7 @@ function trySecret(id) {
 const ACT = {
   new() { online = false; pickType = 'duel'; pickWho = 'hero'; show('who'); },
   kaiju() { online = false; pickType = 'kaiju'; show('who'); },
-  roam() { online = false; pickType = 'roam'; if (ROSTER[pickWho].raidOnly) pickWho = 'hero'; show('who'); },
+  roam() { online = false; pickType = 'roam'; if (ROSTER[pickWho].raidOnly && !ROSTER[pickWho].roam) pickWho = 'hero'; show('who'); },
   multi() { online = true; pickType = 'duel'; if (ROSTER[pickWho].raidOnly && !settings.coop) pickWho = 'hero'; netStatus = ''; show('who'); },
   coop() {
     joinCode = $('code')?.value ?? joinCode; settings.coop = !settings.coop; applySettings();
@@ -7504,7 +7975,7 @@ function frame(now) {
   $('meter').firstChild.style.width = (who === 'halo' ? P.sun : P.empower > 0 ? 100 : P.heat) + '%';
   $('meter').firstChild.style.background = who === 'halo' ? (P.sun < 25 ? '#c96a20' : '#ffd23a') : P.empower > 0 ? '#fff0b0' : '#ff5a1f';
   $('style').className = P.style >= 100 ? 'full' : '';
-  $('style').lastChild.textContent = (who === 'shoot' ? (P.gun ? 'SHOTGUN · ' : 'RIFLE · ') + (P.reload > 0 ? 'RELOADING · ' : 'AMMO ' + P.ammo + ' · ') : who === 'build' ? 'MINES ' + P.mineStock + ' · ' : '') + (P.style >= 100 ? 'ULT READY · PRESS ' + bound('KeyQ').toUpperCase() : 'ULT ' + Math.floor(P.style) + '%');
+  $('style').lastChild.textContent = (who === 'shoot' ? (P.gun ? 'SHOTGUN · ' : 'RIFLE · ') + (P.reload > 0 ? 'RELOADING · ' : 'AMMO ' + P.ammo + ' · ') : who === 'build' ? 'MINES ' + P.mineStock + ' · ' : who === 'scythe' ? 'MIST ' + (P.mist | 0) + '% · WISPS ' + P.wisps + ' · ' : who === 'water' ? 'GEYSER ' + (P.geyCd > 0 ? Math.ceil(P.geyCd) + 's' : 'READY') + ' · ' : '') + (P.style >= 100 ? 'ULT READY · PRESS ' + bound('KeyQ').toUpperCase() : 'ULT ' + Math.floor(P.style) + '%');
   $('pop').textContent = popup.t > 0 ? popup.text : '';
   $('pop').className = popup.gold ? 'gold' : '';
   if (gameType === 'duel') duelHud(); else raidHud();
