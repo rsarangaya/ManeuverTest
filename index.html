@@ -2980,7 +2980,7 @@ const BEASTS = {            // h tall, r wide, hit = % of a health bar before to
   brute:   { name: 'BRUTE', h: 5.5, r: 2.2, hp: 300, speed: 8, hit: 13, wind: .8 },
   kaiju:   giant('BIG BOI', 2.4, { hp: 3600, speed: 9, hit: 16, wind: 1.4 }),
 };
-const WAVES = [{ crawler: 6 }, { crawler: 6, spitter: 3 }, { crawler: 6, spitter: 3, brute: 2 }, { kaiju: 1 }];
+const WAVES = [{ crawler: 12 }, { crawler: 12, spitter: 6 }, { crawler: 12, spitter: 6, brute: 4 }, { kaiju: 1 }];
 const WAVE_GAP = 6, DOWN_TIME = 10, WAVE_HEAL = 40;
 const raid = { mobs: [], globs: [], wave: 0, phase: 'off', t: 0, id: 0, focus: null, lift: 0, down: 0, seen: 0, over: 0, total: 1 };
 function startRaid() {
@@ -3253,7 +3253,7 @@ function coopTick() {
   const msg = myState(coop);
   msg.down = P.death ? 1 : 0;
   if (coop.hosting) msg.r = { w: raid.wave, p: raid.phase, t: tenth(raid.t), total: raid.total, g: raid.globs.slice(0, 12).map(g => g.p.map(tenth)),
-    m: raid.mobs.slice(0, 32).map(m => [m.id, m.type, tenth(m.x), tenth(m.y), tenth(m.z), tenth(m.yaw), Math.ceil(m.hp), m.max, m.state, m.move, tenth(m.t), tenth(m.tx), tenth(m.ty), tenth(m.tz), m.dead ? 1 : 0, m.stun > 0 || m.dazed > 0 ? 1 : 0]) };
+    m: raid.mobs.slice(0, 48).map(m => [m.id, m.type, tenth(m.x), tenth(m.y), tenth(m.z), tenth(m.yaw), Math.ceil(m.hp), m.max, m.state, m.move, tenth(m.t), tenth(m.tx), tenth(m.ty), tenth(m.tz), m.dead ? 1 : 0, m.stun > 0 || m.dazed > 0 ? 1 : 0]) };
   netSend(msg);
   const f = raid.focus;
   if (!coop.hosting && f && !f.huge && (E.stun > 0 || E.dazed > 0)) {     // I knocked one about: tell the host
@@ -3270,7 +3270,7 @@ function takeRaid(r) {
   if (was === 'wait' && raid.phase === 'fight') waveCall();
   raid.globs = (Array.isArray(r.g) ? r.g : []).slice(0, 12).filter(Array.isArray).map(p => ({ p: [0, 1, 2].map(i => num(p[i], -400, 400)) }));
   const old = new Map(raid.mobs.map(m => [m.id, m]));
-  raid.mobs = (Array.isArray(r.m) ? r.m : []).slice(0, 32).filter(a => Array.isArray(a) && Object.hasOwn(BEASTS, a[1])).map(a => {
+  raid.mobs = (Array.isArray(r.m) ? r.m : []).slice(0, 48).filter(a => Array.isArray(a) && Object.hasOwn(BEASTS, a[1])).map(a => {
     const [id, type, x, y, z, yaw, hp, max, state, move, t, tx, ty, tz, dead, stunned] = a;
     const at = [x, y, z].map(v => num(v, -400, 400));
     const m = old.get(id) || Object.assign(newBeast(type, id, at[0], at[2], num(max, 1, 1e5, 1)), { y: at[1] });
